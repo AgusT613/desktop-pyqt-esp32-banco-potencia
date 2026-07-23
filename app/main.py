@@ -1,9 +1,9 @@
 import sys
-from desktop import app as application
 from PyQt6.QtWidgets import QApplication
+from desktop import app as application
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     ventana = application.DashboardApp()
-    ventana.show()
+    ventana.showMaximized()
     sys.exit(app.exec())

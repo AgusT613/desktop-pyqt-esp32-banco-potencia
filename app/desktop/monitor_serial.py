@@ -1,15 +1,9 @@
-import serial
+from PyQt6.QtCore import pyqtSignal, QThread
 import json
-from PyQt6.QtCore import QThread, pyqtSignal
+import serial
 
 
 class MonitorSerial(QThread):
-    """
-    QThread especializado. En lugar de modificar variables globales,
-    emite una 'Señal' estructurada cada vez que parsea un JSON válido.
-    """
-
-    # Definimos la señal que transportará un diccionario (los datos del ESP32)
     datos_recibidos = pyqtSignal(dict)
 
     def __init__(self, puerto: str, baudrate: int):
@@ -20,7 +14,6 @@ class MonitorSerial(QThread):
         self.conexion = None
 
     def run(self):
-        """Este método se ejecuta en un núcleo/hilo separado al invocar .start()"""
         try:
             self.conexion = serial.Serial(self.puerto, self.baudrate, timeout=1)
             print(f"Conectado exitosamente a {self.puerto}")
@@ -33,11 +26,7 @@ class MonitorSerial(QThread):
                 try:
                     linea = self.conexion.readline().decode("utf-8").strip()
                     datos_json = json.loads(linea)
-
-                    # Emitimos el evento a través del bus de Qt.
-                    # Esto es "Thread-Safe" automáticamente.
                     self.datos_recibidos.emit(datos_json)
-
                 except json.JSONDecodeError, UnicodeDecodeError:
                     pass
 
@@ -45,4 +34,4 @@ class MonitorSerial(QThread):
         self.corriendo = False
         if self.conexion and self.conexion.is_open:
             self.conexion.close()
-        self.wait()  # Esperamos a que el hilo termine de forma limpia
+        self.wait()
