@@ -14,6 +14,7 @@ class MonitorSerial(QThread):
         self.conexion = None
 
     def run(self):
+        """Hilo de lectura: escucha al ESP32 sin bloquear la interfaz."""
         try:
             self.conexion = serial.Serial(self.puerto, self.baudrate, timeout=1)
             print(f"Conectado exitosamente a {self.puerto}")
@@ -29,6 +30,16 @@ class MonitorSerial(QThread):
                     self.datos_recibidos.emit(datos_json)
                 except json.JSONDecodeError, UnicodeDecodeError:
                     pass
+
+    def enviar_comando(self, comando_dict: dict):
+        """Escribe datos hacia el ESP32."""
+        if self.conexion and self.conexion.is_open:
+            try:
+                payload = json.dumps(comando_dict) + "\n"
+                self.conexion.write(payload.encode("utf-8"))
+                self.conexion.flush()
+            except serial.SerialException as e:
+                print(f"Error enviando datos: {e}")
 
     def detener(self):
         self.corriendo = False

@@ -3,14 +3,17 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QWidget,
     QVBoxLayout,
+    QHBoxLayout,
     QGroupBox,
+    QLabel,
     QFormLayout,
     QLineEdit,
     QPushButton,
     QMessageBox,
+    QDoubleSpinBox,
 )
 from PyQt6.QtGui import QDoubleValidator
-from PyQt6.QtCore import QTimer, pyqtSlot, QLocale
+from PyQt6.QtCore import pyqtSlot, QLocale
 import pyqtgraph as pg
 from desktop import monitor_serial
 
@@ -20,22 +23,18 @@ class DashboardApp(QMainWindow):
         super().__init__()
         self.setWindowTitle("Dashboard - Banco de Potencia")
 
-        # Modelos de datos
-        self.puntos_maximos = 50
-        self.eje_x = list(range(self.puntos_maximos))
+        # Buffer de datos para el gráfico (últimos 100 puntos)
+        self.max_pts = 100
+        self.eje_x = list(range(self.max_pts))
+
+        # Colas thread-safe para almacenar el historial de cada variable
         self.datos = {
-            "POT-S1-RPM-S2": deque(
-                [0] * self.puntos_maximos, maxlen=self.puntos_maximos
-            ),
-            "POT-S1-RPM-S1": deque(
-                [0] * self.puntos_maximos, maxlen=self.puntos_maximos
-            ),
-            "POT-S1-TIEMPO": deque(
-                [0] * self.puntos_maximos, maxlen=self.puntos_maximos
-            ),
+            "rpm1": deque([0] * self.max_pts, maxlen=self.max_pts),
+            "pot1": deque([0] * self.max_pts, maxlen=self.max_pts),
+            "rpm2": deque([0] * self.max_pts, maxlen=self.max_pts),
+            "pot2": deque([0] * self.max_pts, maxlen=self.max_pts),
         }
 
-        # Diccionario para almacenar las "curvas" (las líneas dibujadas)
         self.curvas = {}
 
         self._configurar_ui()
@@ -44,91 +43,115 @@ class DashboardApp(QMainWindow):
     def _configurar_ui(self):
         widget_central = QWidget()
         self.setCentralWidget(widget_central)
-        layout = QVBoxLayout(widget_central)
+        layout_principal = QVBoxLayout(widget_central)
 
-        # Apartado de configuracion del banco de potencia
-        self.parametros = FormParametrosBancoPotencia("Parametros")
-        layout.addWidget(self.parametros)
+        # --- A. PANEL DE CONTROL (Envío de datos) ---
+        panel_control = QHBoxLayout()
 
-        # Opciones globales de PyQtGraph
-        pg.setConfigOption("background", "#2b2b2b")
-        pg.setConfigOption("foreground", "w")
-        pg.setConfigOptions(antialias=True)  # Líneas suaves
+        panel_control.addWidget(
+            QLabel("Masa (kg):", styleSheet="color: white; font-weight: bold;")
+        )
+        self.input_masa = QDoubleSpinBox()
+        self.input_masa.setRange(0.1, 500.0)
+        self.input_masa.setValue(20.0)
+        panel_control.addWidget(self.input_masa)
+
+        panel_control.addSpacing(20)
+
+        panel_control.addWidget(
+            QLabel("Diámetro (m):", styleSheet="color: white; font-weight: bold;")
+        )
+        self.input_diametro = QDoubleSpinBox()
+        self.input_diametro.setRange(0.01, 5.0)
+        self.input_diametro.setSingleStep(0.05)
+        self.input_diametro.setValue(0.4)
+        panel_control.addWidget(self.input_diametro)
+
+        panel_control.addSpacing(20)
+
+        btn_actualizar = QPushButton("Actualizar Parámetros ESP32")
+        btn_actualizar.setStyleSheet(
+            "background-color: #2980b9; color: white; padding: 5px;"
+        )
+        btn_actualizar.clicked.connect(self.enviar_parametros)
+        panel_control.addWidget(btn_actualizar)
+
+        panel_control.addStretch()  # Empuja todo hacia la izquierda
+        layout_principal.addLayout(panel_control)
+
+        # --- B. PANEL DE GRÁFICOS (PyQtGraph) ---
+        pg.setConfigOption("background", "#1e1e1e")
+        pg.setConfigOption("foreground", "#d4d4d4")
+        pg.setConfigOptions(antialias=True)
 
         self.vista_graficos = pg.GraphicsLayoutWidget()
-        layout.addWidget(self.vista_graficos)
+        layout_principal.addWidget(self.vista_graficos)
 
-        # Configuración de los 4 subplots
-        configuraciones = [
-            (
-                "POT-S1-RPM-S2",
-                "Potencia de S1 en funcion de RPM S2",
-                "#e63946",
-                (0, 50),
-            ),
-            (
-                "POT-S1-RPM-S1",
-                "Potencia de S1 en funcion de RPM S1",
-                "#457b9d",
-                (0, 100),
-            ),
-            (
-                "POT-S1-TIEMPO",
-                "Potencia de S1 en funcion del tiempo",
-                "#2a9d8f",
-                (900, 1100),
-            ),
+        config_graficos = [
+            # ("rpm1", "Motor 1 - RPM", "#3498db", (0, 10000)),
+            ("rpm2", "Motor 2 - RPM", "#9b59b6", (0, 10000)),
+            # ("pot1", "Motor 1 - Potencia", "#e74c3c", (0, 50)),
+            ("pot2", "Motor 2 - Potencia", "#f1c40f", (0, 50)),
         ]
 
-        for i, (clave, titulo, color, limites_y) in enumerate(configuraciones):
-            # Agregamos un gráfico a la grilla
+        for i, (clave, titulo, color, limites_y) in enumerate(config_graficos):
             plot = self.vista_graficos.addPlot(title=titulo)
             plot.setYRange(*limites_y)
+            plot.setXRange(0, self.max_pts - 1)
+
             plot.showGrid(x=True, y=True, alpha=0.3)
 
-            # Dibujamos la curva inicial y guardamos su referencia
             pen = pg.mkPen(color=color, width=2)
             self.curvas[clave] = plot.plot(self.eje_x, list(self.datos[clave]), pen=pen)
 
-            # Cada 2 gráficos, saltamos a la siguiente fila de la grilla
-            if i % 2 == 1:
+            # Salto de línea para crear la grilla 2x2
+            if i == 1:
                 self.vista_graficos.nextRow()
 
+        # Estilo general para la ventana oscura
+        self.setStyleSheet("QMainWindow { background-color: #1e1e1e; }")
+
     def _iniciar_servicios(self):
-        # 1. Iniciamos el hilo secundario
+        # Asegurate de que el puerto COM coincida con el de tu ESP32
         self.worker = monitor_serial.MonitorSerial(puerto="COM3", baudrate=115200)
         self.worker.datos_recibidos.connect(self.actualizar_modelos)
         self.worker.start()
 
-        # 2. Timer de actualización a altísima velocidad (ej: 50ms -> 20 FPS)
-        self.timer_render = QTimer()
-        self.timer_render.timeout.connect(self.renderizar_graficos)
-        self.timer_render.start(50)
+    # ==========================================
+    # 3. CONTROLADORES (Eventos y Lógica)
+    # ==========================================
+    def enviar_parametros(self):
+        """Captura los datos de los SpinBox y los envía al ESP32 por serial."""
+        comando = {
+            "cmd": "set_params",
+            "masa": self.input_masa.value(),
+            "diametro": self.input_diametro.value(),
+        }
+        self.worker.enviar_comando(comando)
+        print(f"Parámetros enviados al banco: {comando}")
 
     @pyqtSlot(dict)
     def actualizar_modelos(self, datos_json: dict):
-        if "temp" in datos_json:
-            self.datos["temperatura"].append(datos_json["temp"])
-        if "hum" in datos_json:
-            self.datos["humedad"].append(datos_json["hum"])
-        if "presion" in datos_json:
-            self.datos["presion"].append(datos_json["presion"])
-        if "luz" in datos_json:
-            self.datos["luz"].append(datos_json["luz"])
+        """Atrapa el JSON entrante y actualiza las colas en memoria."""
+        for clave in ["rpm1", "rpm2", "pot1", "pot2"]:
+            if clave in datos_json:
+                self.datos[clave].append(datos_json[clave])
+
+        self.renderizar_graficos()
 
     def renderizar_graficos(self):
-        # En PyQtGraph, actualizar un gráfico es tan simple como pasarle los nuevos datos.
-        # El motor OpenGL se encarga de todo el redibujado instantáneo.
+        """Le pasa los datos actualizados al motor OpenGL de PyQtGraph."""
         for clave, curva in self.curvas.items():
             curva.setData(self.eje_x, list(self.datos[clave]))
 
     def closeEvent(self, event):
+        """Apaga los hilos de forma segura al presionar la 'X'."""
         print("Cerrando aplicación...")
-        self.timer_render.stop()
         self.worker.detener()
         event.accept()
 
 
+# TODO: Reutilizar esta clase en la aplicacion DashboardApp
 class FormParametrosBancoPotencia(QGroupBox):
     def __init__(self, title):
         super().__init__(title)
