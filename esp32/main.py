@@ -92,7 +92,6 @@ timer_calculo.init(
 
 try:
     while True:
-        print("Bucle ESP32 Micropython")
         # --- A. ESCUCHAR COMANDOS DESDE LA PC ---
         eventos = poller.poll(0)
         if eventos:
