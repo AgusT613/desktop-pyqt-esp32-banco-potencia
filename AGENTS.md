@@ -12,7 +12,7 @@ In the physical world, 2 sensors are connected to the ESP32 in PWM mode. Both se
 
 - The GUI application is implemented in Python using PyQt6 for the user interface and pyqtgraph for plotting graphs.
 - The ESP32 device runs MicroPython firmware.
-- The serial communication uses pyserial package to read JSON messages from the ESP32 device.
+- The serial communication uses PyQt6.QtSerialPort (QSerialPort) to read JSON messages asynchronously from the ESP32 device.
 
 ## Getting Started
 
@@ -27,7 +27,7 @@ In the physical world, 2 sensors are connected to the ESP32 in PWM mode. Both se
 - Device firmware (MicroPython): [esp32/main.py](esp32/main.py) — runs on the ESP32, not locally.
 
 Key facts for an agent:
-- The GUI spawns a `MonitorSerial` thread which reads JSON lines from the serial port (default `COM3`, 115200).
+- The GUI instantiates `MonitorSerial` which uses `QSerialPort` (default `COM3`, 115200) to listen for `readyRead` signals and process incoming lines non-blockingly.
 - The ESP32 firmware writes JSON objects (one per line) to stdout/serial; the GUI expects those JSON messages and updates graphs.
 - Changing serial protocol requires coordinating both `esp32/main.py` and `monitor_serial.py`.
 

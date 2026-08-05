@@ -1,65 +1,85 @@
-import time
-
-from PyQt6.QtCore import pyqtSignal, QThread
 import json
-import serial
+from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
+from PyQt6.QtSerialPort import QSerialPort, QSerialPortInfo
 
 
-class MonitorSerial(QThread):
+class MonitorSerial(QObject):
     datos_recibidos = pyqtSignal(dict)
+    error_ocurrido = pyqtSignal(str)
 
-    def __init__(self, puerto: str, baudrate: int):
-        super().__init__()
-        self.puerto = puerto
+    def __init__(self, puerto: str = "COM3", baudrate: int = 115200, parent=None):
+        super().__init__(parent)
+        self.puerto_nombre = puerto
         self.baudrate = baudrate
-        self.corriendo = True
-        self.conexion = None
+        self._buffer = ""
 
-    def run(self):
-        """Hilo de lectura: escucha al ESP32 sin bloquear la interfaz."""
-        try:
-            self.conexion = serial.Serial(self.puerto, self.baudrate, timeout=1)
-            print(f"Conectado exitosamente a {self.puerto}")
-        except serial.SerialException as e:
-            print(f"Error abriendo puerto: {e}")
-            return
+        self.serial = QSerialPort(self)
+        self.serial.setPortName(self.puerto_nombre)
+        self.serial.setBaudRate(self.baudrate)
 
-        while self.corriendo:
-            if self.conexion.in_waiting <= 0:
-                time.sleep(0.005)
+        # Conectar señales de QSerialPort
+        self.serial.readyRead.connect(self._on_ready_read)
+        self.serial.errorOccurred.connect(self._on_error_occurred)
+
+    def start(self):
+        """Método de inicio compatible con el flujo anterior."""
+        self.conectar()
+
+    def conectar(self) -> bool:
+        """Abre la conexión serial."""
+        if not self.serial.isOpen():
+            if self.serial.open(QSerialPort.OpenModeFlag.ReadWrite):
+                print(
+                    f"Conectado exitosamente a {self.puerto_nombre} mediante QSerialPort"
+                )
+                return True
+            else:
+                error_msg = f"Error abriendo puerto {self.puerto_nombre}: {self.serial.errorString()}"
+                print(error_msg)
+                self.error_ocurrido.emit(error_msg)
+                return False
+        return True
+
+    @pyqtSlot()
+    def _on_ready_read(self):
+        """Escucha eventos de recepción de datos y acumula en buffer sin bloquear."""
+        datos = self.serial.readAll().data().decode("utf-8", errors="ignore")
+        self._buffer += datos
+
+        while "\n" in self._buffer:
+            linea, self._buffer = self._buffer.split("\n", 1)
+            linea = linea.strip()
+            if not linea:
                 continue
 
-            ultimo_dato = None
+            try:
+                datos_json = json.loads(linea)
+                self.datos_recibidos.emit(datos_json)
+            except json.JSONDecodeError:
+                continue
 
-            while self.corriendo and self.conexion.in_waiting > 0:
-                try:
-                    linea = (
-                        self.conexion.readline()
-                        .decode("utf-8", errors="ignore")
-                        .strip()
-                    )
-                    if not linea:
-                        continue
-
-                    ultimo_dato = json.loads(linea)
-                except json.JSONDecodeError, UnicodeDecodeError:
-                    continue
-
-            if ultimo_dato is not None:
-                self.datos_recibidos.emit(ultimo_dato)
+    @pyqtSlot(QSerialPort.SerialPortError)
+    def _on_error_occurred(self, error: QSerialPort.SerialPortError):
+        """Maneja errores reportados por QSerialPort."""
+        if error != QSerialPort.SerialPortError.NoError:
+            print(f"QSerialPort error [{error}]: {self.serial.errorString()}")
 
     def enviar_comando(self, comando_dict: dict):
-        """Escribe datos hacia el ESP32."""
-        if self.conexion and self.conexion.is_open:
+        """Escribe datos formateados como JSON hacia el ESP32."""
+        if self.serial.isOpen():
             try:
                 payload = json.dumps(comando_dict) + "\n"
-                self.conexion.write(payload.encode("utf-8"))
-                self.conexion.flush()
-            except serial.SerialException as e:
+                self.serial.write(payload.encode("utf-8"))
+            except Exception as e:
                 print(f"Error enviando datos: {e}")
 
     def detener(self):
-        self.corriendo = False
-        if self.conexion and self.conexion.is_open:
-            self.conexion.close()
-        self.wait()
+        """Cierra la conexión serial."""
+        if self.serial.isOpen():
+            self.serial.close()
+            print("Puerto serial cerrado.")
+
+    @staticmethod
+    def obtener_puertos_disponibles() -> list[str]:
+        """Devuelve una lista con los nombres de todos los puertos seriales disponibles."""
+        return [port.portName() for port in QSerialPortInfo.availablePorts()]
