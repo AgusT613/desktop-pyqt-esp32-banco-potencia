@@ -1,3 +1,5 @@
+import time
+
 from PyQt6.QtCore import pyqtSignal, QThread
 import json
 import serial
@@ -23,13 +25,28 @@ class MonitorSerial(QThread):
             return
 
         while self.corriendo:
-            if self.conexion.in_waiting > 0:
+            if self.conexion.in_waiting <= 0:
+                time.sleep(0.005)
+                continue
+
+            ultimo_dato = None
+
+            while self.corriendo and self.conexion.in_waiting > 0:
                 try:
-                    linea = self.conexion.readline().decode("utf-8").strip()
-                    datos_json = json.loads(linea)
-                    self.datos_recibidos.emit(datos_json)
+                    linea = (
+                        self.conexion.readline()
+                        .decode("utf-8", errors="ignore")
+                        .strip()
+                    )
+                    if not linea:
+                        continue
+
+                    ultimo_dato = json.loads(linea)
                 except json.JSONDecodeError, UnicodeDecodeError:
-                    pass
+                    continue
+
+            if ultimo_dato is not None:
+                self.datos_recibidos.emit(ultimo_dato)
 
     def enviar_comando(self, comando_dict: dict):
         """Escribe datos hacia el ESP32."""
