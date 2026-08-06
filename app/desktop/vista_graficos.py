@@ -34,17 +34,40 @@ class VistaGraficosBanco(QWidget):
         layout.addWidget(self.vista_graficos)
 
         config_graficos = [
-            # ("rpm1", "Motor 1 - RPM", "#3498db", (0, 10000)),
-            ("rpm2", "Motor 2 - RPM", "#9b59b6", (0, 10000)),
+            # ("rpm1", "Motor 1 - RPM", "#3498db", (0, 10000), "x", "y"),
+            (
+                "rpm2",
+                "Motor 2 - RPM",
+                "#9b59b6",
+                (0, 10000),
+                "Tiempo (x)",
+                "RPM Sensor 2 (y)",
+            ),
             # ("pot1", "Motor 1 - Potencia", "#e74c3c", (0, 50)),
-            ("pot2", "Motor 2 - Potencia", "#f1c40f", (0, 50)),
+            (
+                "pot2",
+                "Motor 2 - Potencia",
+                "#f1c40f",
+                (0, 50),
+                "Tiempo (x)",
+                "Potencia Sensor 2 (x)",
+            ),
         ]
 
-        for i, (clave, titulo, color, limites_y) in enumerate(config_graficos):
-            plot = self.vista_graficos.addPlot(title=titulo)
+        for i, (clave, titulo, color, limites_y, label_x, label_y) in enumerate(
+            config_graficos
+        ):
+            layout = self.vista_graficos.addLayout()
+
+            layout.addLabel(label_y, angle=-90)
+            plot = layout.addPlot(title=titulo)
             plot.setYRange(*limites_y)
             plot.setXRange(0, self.max_pts - 1)
             plot.showGrid(x=True, y=True, alpha=0.3)
+            layout.nextRow()
+            layout.addLabel(label_x, colspan=2)
+
+            self.vista_graficos.addItem(layout)
 
             pen = pg.mkPen(color=color, width=2)
             self.curvas[clave] = plot.plot(self.eje_x, list(self.datos[clave]), pen=pen)
