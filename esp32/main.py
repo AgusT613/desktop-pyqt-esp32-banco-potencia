@@ -5,21 +5,25 @@ import time
 import math
 import machine
 from machine import Pin, Timer
+import micropython
+
+# Reserva de memoria de emergencia para excepciones en IRQs de MicroPython
+micropython.alloc_emergency_exception_buf(100)
 
 # ==========================================
 # 1. CONFIGURACIÓN DE HARDWARE (PINES)
 # ==========================================
-# p0 = Pin(0, Pin.OUT)  # Pin de la placa para pruebas
-# GPIO 18 y 19 con resistencias Pull-Up internas
-pin_sensor1 = Pin(18, Pin.IN, Pin.PULL_UP)
-pin_sensor2 = Pin(19, Pin.IN, Pin.PULL_UP)
+pin_sensor1 = Pin(18, Pin.IN)
 
 # ==========================================
 # 2. VARIABLES GLOBALES Y ESTADOS
 # ==========================================
 # Contadores de pulsos controlados por interrupciones
 pulsos_motor1 = 0
-pulsos_motor2 = 0
+
+# Tiempos de último pulso para filtrado/antirrebote (microsegundos)
+ultimo_pulso1_us = 0
+MIN_INTERVALO_US = 50  # Ignora pulsos a <50us (antirrebote ultrarrápido)
 
 # Parámetros mecánicos mutables (valores por defecto)
 masa_kg = 20.0
@@ -32,28 +36,32 @@ TIEMPO_SEG = INTERVALO_MS / 1000.0  # t en segundos
 
 # Estado anterior (Vo) para el cálculo del delta de energía
 rpm1_anterior = 0.0
-rpm2_anterior = 0.0
 
 # Banderas del Super-Loop
 flag_calcular = False
+
+
+# Pre-búsqueda de funciones de tiempo para máxima velocidad en IRQs
+ticks_us = time.ticks_us
+ticks_diff = time.ticks_diff
+
+# Estado de tiempo del último cálculo (microsegundos)
+ultimo_calculo_us = ticks_us()
 
 
 # ==========================================
 # 3. INTERRUPCIONES (IRQs) Y TIMERS
 # ==========================================
 def contar_pulso1(pin):
-    global pulsos_motor1
-    pulsos_motor1 += 1
+    global pulsos_motor1, ultimo_pulso1_us
+    ahora = ticks_us()
+    if ticks_diff(ahora, ultimo_pulso1_us) > MIN_INTERVALO_US:
+        pulsos_motor1 += 1
+        ultimo_pulso1_us = ahora
 
 
-def contar_pulso2(pin):
-    global pulsos_motor2
-    pulsos_motor2 += 1
-
-
-# Configuramos la detección en el flanco de bajada (cuando pasa el imán)
+# Configuramos la detección en el flanco de bajada (cuando pasa el imán o ranura)
 pin_sensor1.irq(trigger=Pin.IRQ_FALLING, handler=contar_pulso1)
-pin_sensor2.irq(trigger=Pin.IRQ_FALLING, handler=contar_pulso2)
 
 
 def marcar_para_calculo(timer):
@@ -65,15 +73,20 @@ def marcar_para_calculo(timer):
 # ==========================================
 # 4. LÓGICA MATEMÁTICA
 # ==========================================
-def calcular_potencia(v_final, v_inicial):
+def calcular_potencia(v_final, v_inicial, dt_seg):
     """
-    Aplica la fórmula de potencia inercial rotacional.
+    Aplica la fórmula de potencia inercial rotacional:
+    P = (1/2 * J * (w_f^2 - w_0^2)) / dt
+    donde J = 1/8 * m * D^2, w = (2 * pi * RPM) / 60
+    Resulta en: P = [ m * D^2 * pi^2 * (Vf^2 - Vo^2) ] / [ 14400 * dt ]
     Devuelve un valor negativo si v_final < v_inicial (frenado/pérdida).
     """
+    if dt_seg <= 0:
+        return 0.0
     numerador = (
         masa_kg * (diametro_m**2) * (math.pi**2) * ((v_final**2) - (v_inicial**2))
     )
-    denominador = 14400 * TIEMPO_SEG
+    denominador = 14400.0 * dt_seg
     return numerador / denominador
 
 
@@ -100,49 +113,51 @@ try:
             try:
                 comando = json.loads(linea)
                 if comando.get("cmd") == "set_params":
-                    # Actualizamos masa y diámetro con los nuevos datos
+                    # Actualizamos masa, diámetro y pulsos por revolución
                     masa_kg = float(comando.get("masa", masa_kg))
                     diametro_m = float(comando.get("diametro", diametro_m))
+                    # PULSOS_REV = max(1, int(comando.get("pulsos_rev", PULSOS_REV)))
             except ValueError:
                 # Si llega basura en el serial o caracteres raros, lo ignoramos
                 pass
 
-        # --- B. EJECUTAR CÁLCULOS (1 vez por segundo) ---
+        # --- B. EJECUTAR CÁLCULOS ---
         if flag_calcular:
+            ahora_calculo_us = ticks_us()
+            dt_seg = ticks_diff(ahora_calculo_us, ultimo_calculo_us) / 1000000.0
+            ultimo_calculo_us = ahora_calculo_us
+
+            # Evitar división por cero si dt es anormalmente pequeño
+            if dt_seg < 0.001:
+                dt_seg = TIEMPO_SEG
+
             # 1. Congelar IRQs momentáneamente para leer contadores sin corrupción
             estado_irq = machine.disable_irq()
             p1 = pulsos_motor1
-            p2 = pulsos_motor2
             pulsos_motor1 = 0
-            pulsos_motor2 = 0
             machine.enable_irq(estado_irq)
 
-            # 2. Calcular Velocidad Final (Vf) en RPM
-            rpm1_actual = (p1 / PULSOS_REV) * (60.0 / TIEMPO_SEG)
-            rpm2_actual = (p2 / PULSOS_REV) * (60.0 / TIEMPO_SEG)
+            # 2. Calcular Velocidad Final (Vf) en RPM: (pulsos / pulsos_rev) * (60 / dt_seg)
+            rpm1_actual = (p1 / PULSOS_REV) * (60.0 / dt_seg)
 
-            # 3. Calcular Potencia
-            potencia1 = calcular_potencia(rpm1_actual, rpm1_anterior)
-            potencia2 = calcular_potencia(rpm2_actual, rpm2_anterior)
+            # 3. Calcular Potencia inercial (W)
+            potencia1 = calcular_potencia(rpm1_actual, rpm1_anterior, dt_seg)
 
             # 4. Actualizar estado (Vf se convierte en el Vo del próximo ciclo)
             rpm1_anterior = rpm1_actual
-            rpm2_anterior = rpm2_actual
 
             # 5. Construir y enviar la trama JSON a la PC
             datos = {
                 "rpm1": rpm1_actual,
                 "pot1": potencia1,
-                "rpm2": rpm2_actual,
-                "pot2": potencia2,
             }
             print(json.dumps(datos))
 
             # 6. Bajar la bandera
             flag_calcular = False
 
-        # Pequeño respiro para evitar sobrecalentamiento del CPU del ESP32
-        time.sleep(0.01)
+        # Pequeño respiro para el CPU del ESP32
+        time.sleep_ms(5)
 
 except KeyboardInterrupt:
     # Capturamos el Ctrl+C en caso de que necesites frenar el script para depurar
