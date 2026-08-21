@@ -4,7 +4,7 @@ import json
 import time
 import math
 import machine
-from machine import Pin, Timer
+from machine import Pin, Timer, PWM, ADC
 import micropython
 
 # Reserva de memoria de emergencia para excepciones en IRQs de MicroPython
@@ -13,38 +13,44 @@ micropython.alloc_emergency_exception_buf(100)
 # ==========================================
 # 1. CONFIGURACIÓN DE HARDWARE (PINES)
 # ==========================================
+# Configuracion PWM
+frecuencia = 1000  # Hz
+duty_cicle = 0  # duty_cycle
+motor_pwm = PWM(Pin(0), frecuencia)
+motor_pwm.duty_u16(duty_cicle)
+pin_in1 = Pin(2, Pin.OUT)
+pin_in2 = Pin(4, Pin.OUT)
+# Dirección de giro del motor
+pin_in1.value(1)
+pin_in2.value(0)
+# Sensor Efecto Hall
 pin_sensor1 = Pin(18, Pin.IN)
+# ADC Potenciometro
+potenciometro_adc = ADC(Pin(39))
+potenciometro_adc.atten(ADC.ATTN_11DB)
 
 # ==========================================
 # 2. VARIABLES GLOBALES Y ESTADOS
 # ==========================================
 # Contadores de pulsos controlados por interrupciones
 pulsos_motor1 = 0
-
 # Tiempos de último pulso para filtrado/antirrebote (microsegundos)
 ultimo_pulso1_us = 0
 MIN_INTERVALO_US = 50  # Ignora pulsos a <50us (antirrebote ultrarrápido)
-
 # Parámetros mecánicos mutables (valores por defecto)
 masa_kg = 20.0
 diametro_m = 0.4
-
 # Constantes de tiempo y motor
 PULSOS_REV = 1
 INTERVALO_MS = 1000  # Tiempo de muestreo (t) en milisegundos
 TIEMPO_SEG = INTERVALO_MS / 1000.0  # t en segundos
-
 # Estado anterior (Vo) para el cálculo del delta de energía
 rpm1_anterior = 0.0
-
 # Banderas del Super-Loop
 flag_calcular = False
-
-
 # Pre-búsqueda de funciones de tiempo para máxima velocidad en IRQs
 ticks_us = time.ticks_us
 ticks_diff = time.ticks_diff
-
 # Estado de tiempo del último cálculo (microsegundos)
 ultimo_calculo_us = ticks_us()
 
@@ -121,6 +127,9 @@ try:
                 # Si llega basura en el serial o caracteres raros, lo ignoramos
                 pass
 
+        duty_cicle = potenciometro_adc.read_u16()  # rango de 0-65535
+        motor_pwm.duty_u16(duty_cicle)
+
         # --- B. EJECUTAR CÁLCULOS ---
         if flag_calcular:
             ahora_calculo_us = ticks_us()
@@ -150,6 +159,8 @@ try:
             datos = {
                 "rpm1": rpm1_actual,
                 "pot1": potencia1,
+                # "adc_potenciometro": duty_cicle,
+                # "pwm_motor": motor_pwm.duty_u16(),
             }
             print(json.dumps(datos))
 

@@ -29,6 +29,10 @@ class MonitorSerial(QObject):
         """Abre la conexión serial."""
         if not self.serial.isOpen():
             if self.serial.open(QSerialPort.OpenModeFlag.ReadWrite):
+                # Liberar DTR y RTS para evitar que el chip USB-UART mantenga forzado a GND el pin GPIO 0
+                # TODO: Ver si cambiando a otro GPIO distinto del GPIO 0 se soluciona
+                self.serial.setDataTerminalReady(False)
+                self.serial.setRequestToSend(False)
                 print(
                     f"Conectado exitosamente a {self.puerto_nombre} mediante QSerialPort"
                 )
