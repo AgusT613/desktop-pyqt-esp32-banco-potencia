@@ -1,5 +1,5 @@
 from collections import deque
-from PyQt6.QtWidgets import QWidget, QVBoxLayout
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
 from PyQt6.QtCore import pyqtSlot, QTimer
 import pyqtgraph as pg
 
@@ -28,6 +28,18 @@ class VistaGraficosBanco(QWidget):
     def _configurar_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+
+        # Contenedor para valores numéricos en tiempo real
+        layout_valores = QHBoxLayout()
+        self.label_rpm = QLabel("Velocidad: 0.0 RPM")
+        self.label_rpm.setStyleSheet("color: #3498db; font-size: 16px; font-weight: bold; padding: 5px;")
+        self.label_pot = QLabel("Potencia: 0.00 W")
+        self.label_pot.setStyleSheet("color: #e74c3c; font-size: 16px; font-weight: bold; padding: 5px;")
+        
+        layout_valores.addWidget(self.label_rpm)
+        layout_valores.addWidget(self.label_pot)
+        layout_valores.addStretch()
+        layout.addLayout(layout_valores)
 
         # Configuración de apariencia de PyQtGraph
         pg.setConfigOption("background", "#1e1e1e")
@@ -60,7 +72,12 @@ class VistaGraficosBanco(QWidget):
         """Atrapa el JSON entrante y actualiza las colas en memoria sin forzar redibujado síncrono."""
         for clave in ["rpm1", "pot1"]:
             if clave in datos_json:
-                self.datos[clave].append(float(datos_json[clave]))
+                valor = float(datos_json[clave])
+                self.datos[clave].append(valor)
+                if clave == "rpm1":
+                    self.label_rpm.setText(f"Velocidad: {valor:.1f} RPM")
+                elif clave == "pot1":
+                    self.label_pot.setText(f"Potencia: {valor:.2f} W")
 
     def renderizar_graficos(self):
         """Le pasa los datos actualizados al motor OpenGL de PyQtGraph."""
