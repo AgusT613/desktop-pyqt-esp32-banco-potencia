@@ -23,10 +23,13 @@ BAUDRATES_ESTANDAR = [
 
 
 class PanelConexionSerial(QGroupBox):
-    conexion_solicitada = pyqtSignal(str, int)
+    iniciar_lectura_solicitada = pyqtSignal(str, int)
+    detener_lectura_solicitada = pyqtSignal()
+    exportacion_cambiada = pyqtSignal(bool)
 
-    def __init__(self, title: str = "Conexión Serial", parent=None):
+    def __init__(self, title: str = "Conexión y Control Serial", parent=None):
         super().__init__(title, parent)
+        self._conectado = False
         self._configurar_ui()
         self.refrescar_puertos()
 
@@ -44,12 +47,25 @@ class PanelConexionSerial(QGroupBox):
         if indice_default >= 0:
             self.combo_baudrate.setCurrentIndex(indice_default)
 
-        self.btn_aplicar = QPushButton("Aplicar Conexión")
-        self.btn_aplicar.setObjectName("btn_primario")
-        self.btn_aplicar.clicked.connect(self._solicitar_conexion)
+        self.btn_iniciar = QPushButton("Iniciar Lectura")
+        self.btn_iniciar.setObjectName("btn_iniciar")
+        self.btn_iniciar.clicked.connect(self._solicitar_inicio)
+
+        self.btn_detener = QPushButton("Detener Lectura")
+        self.btn_detener.setObjectName("btn_detener")
+        self.btn_detener.setEnabled(False)
+        self.btn_detener.clicked.connect(self.detener_lectura_solicitada.emit)
+
+        self.btn_exportar = QPushButton("Exportar Datos: OFF")
+        self.btn_exportar.setObjectName("btn_exportar")
+        self.btn_exportar.setCheckable(True)
+        self.btn_exportar.toggled.connect(self._on_exportar_toggled)
 
         self.label_estado = QLabel("Estado: Desconectado")
         self.label_estado.setStyleSheet("color: #aaaaaa; font-weight: normal;")
+
+        self.label_exportacion = QLabel("Captura: Inactiva")
+        self.label_exportacion.setStyleSheet("color: #aaaaaa; font-weight: normal;")
 
         self._configurar_layout()
         self._aplicar_estilos()
@@ -61,9 +77,18 @@ class PanelConexionSerial(QGroupBox):
         fila_puerto.addWidget(self.combo_puerto, stretch=1)
         fila_puerto.addWidget(self.btn_refrescar)
 
+        fila_lectura = QHBoxLayout()
+        fila_lectura.addWidget(self.btn_iniciar)
+        fila_lectura.addWidget(self.btn_detener)
+
+        fila_exportacion = QHBoxLayout()
+        fila_exportacion.addWidget(self.btn_exportar)
+        fila_exportacion.addWidget(self.label_exportacion, stretch=1)
+
         layout.addRow("Puerto:", fila_puerto)
         layout.addRow("Baudrate:", self.combo_baudrate)
-        layout.addRow(self.btn_aplicar)
+        layout.addRow("Lectura:", fila_lectura)
+        layout.addRow("Exportación:", fila_exportacion)
         layout.addRow(self.label_estado)
 
         self.setLayout(layout)
@@ -112,17 +137,36 @@ class PanelConexionSerial(QGroupBox):
             QPushButton:disabled {
                 background-color: #252525;
                 color: #777777;
+                border-color: #3a3a3a;
             }
-            QPushButton#btn_primario {
-                background-color: #2980b9;
+            QPushButton#btn_iniciar {
+                background-color: #27ae60;
                 border: none;
             }
-            QPushButton#btn_primario:hover {
-                background-color: #3498db;
+            QPushButton#btn_iniciar:hover {
+                background-color: #2ecc71;
             }
-            QPushButton#btn_primario:disabled {
-                background-color: #2c3e50;
+            QPushButton#btn_iniciar:disabled {
+                background-color: #1e462f;
                 color: #7f8c8d;
+            }
+            QPushButton#btn_detener {
+                background-color: #c0392b;
+                border: none;
+            }
+            QPushButton#btn_detener:hover {
+                background-color: #e74c3c;
+            }
+            QPushButton#btn_detener:disabled {
+                background-color: #4a2320;
+                color: #7f8c8d;
+            }
+            QPushButton#btn_exportar:checked {
+                background-color: #d35400;
+                border: 1px solid #e67e22;
+            }
+            QPushButton#btn_exportar:checked:hover {
+                background-color: #e67e22;
             }
         """)
 
@@ -134,7 +178,7 @@ class PanelConexionSerial(QGroupBox):
         puertos = MonitorSerial.obtener_info_puertos()
         if not puertos:
             self.combo_puerto.addItem("Sin puertos disponibles", "")
-            self.btn_aplicar.setEnabled(False)
+            self.btn_iniciar.setEnabled(False)
             return
 
         for nombre, descripcion in puertos:
@@ -146,7 +190,7 @@ class PanelConexionSerial(QGroupBox):
             if idx >= 0:
                 self.combo_puerto.setCurrentIndex(idx)
 
-        self.btn_aplicar.setEnabled(True)
+        self.btn_iniciar.setEnabled(not self._conectado)
 
     def obtener_puerto(self) -> str:
         """Devuelve el nombre del puerto serial seleccionado (ej: COM3 o /dev/ttyUSB0)."""
@@ -158,6 +202,10 @@ class PanelConexionSerial(QGroupBox):
         dato = self.combo_baudrate.currentData()
         return int(dato) if dato is not None else 115200
 
+    def esta_exportacion_habilitada(self) -> bool:
+        """Indica si el botón de exportación en tiempo real está activado."""
+        return self.btn_exportar.isChecked()
+
     def set_configuracion_habilitada(self, habilitada: bool):
         """Habilita o bloquea los selectores de puerto y baudrate."""
         self.combo_puerto.setEnabled(habilitada)
@@ -165,15 +213,56 @@ class PanelConexionSerial(QGroupBox):
         self.combo_baudrate.setEnabled(habilitada)
 
     def actualizar_estado(self, conectado: bool, mensaje: str):
-        """Actualiza la etiqueta visual del estado de conexión."""
+        """Sincroniza botones, bloqueos y etiqueta visual según el estado de conexión."""
+        self._conectado = conectado
+        self.set_configuracion_habilitada(not conectado)
+        self.btn_iniciar.setEnabled(not conectado and bool(self.obtener_puerto()))
+        self.btn_detener.setEnabled(conectado)
+
         self.label_estado.setText(f"Estado: {mensaje}")
         color = "#2ecc71" if conectado else "#e67e22"
         if mensaje == "Desconectado":
             color = "#aaaaaa"
         self.label_estado.setStyleSheet(f"color: {color}; font-weight: bold;")
 
-    def _solicitar_conexion(self):
+    def actualizar_estado_exportacion(
+        self, habilitada: bool, muestras: int = 0, grabando: bool = False
+    ):
+        """Actualiza el indicador visual de captura en tiempo real."""
+        if habilitada and grabando:
+            self.label_exportacion.setText(f"Grabando ({muestras} muestras)")
+            self.label_exportacion.setStyleSheet(
+                "color: #f39c12; font-weight: bold;"
+            )
+        elif habilitada:
+            texto = (
+                f"Habilitada ({muestras} muestras)"
+                if muestras > 0
+                else "Habilitada (en espera)"
+            )
+            self.label_exportacion.setText(texto)
+            self.label_exportacion.setStyleSheet(
+                "color: #3498db; font-weight: bold;"
+            )
+        else:
+            texto = (
+                f"Inactiva ({muestras} capturadas)"
+                if muestras > 0
+                else "Inactiva"
+            )
+            self.label_exportacion.setText(texto)
+            self.label_exportacion.setStyleSheet(
+                "color: #aaaaaa; font-weight: normal;"
+            )
+
+    def _on_exportar_toggled(self, checked: bool):
+        self.btn_exportar.setText(
+            "Exportar Datos: ON" if checked else "Exportar Datos: OFF"
+        )
+        self.exportacion_cambiada.emit(checked)
+
+    def _solicitar_inicio(self):
         puerto = self.obtener_puerto()
         baudrate = self.obtener_baudrate()
         if puerto:
-            self.conexion_solicitada.emit(puerto, baudrate)
+            self.iniciar_lectura_solicitada.emit(puerto, baudrate)

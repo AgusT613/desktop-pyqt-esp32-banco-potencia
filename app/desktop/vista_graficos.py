@@ -17,13 +17,13 @@ class VistaGraficosBanco(QWidget):
         }
 
         self.curvas = {}
+        self.plots = {}
         self._configurar_ui()
 
         # Temporizador desacoplado para actualizar los gráficos a ~30 FPS (33 ms)
         self.timer_render = QTimer(self)
         self.timer_render.setInterval(33)
         self.timer_render.timeout.connect(self.renderizar_graficos)
-        self.timer_render.start()
 
     def _configurar_ui(self):
         layout = QVBoxLayout(self)
@@ -65,6 +65,7 @@ class VistaGraficosBanco(QWidget):
             plot.showGrid(x=True, y=True, alpha=0.3)
 
             pen = pg.mkPen(color=color, width=2)
+            self.plots[clave] = plot
             self.curvas[clave] = plot.plot(self.eje_x, list(self.datos[clave]), pen=pen)
 
     @pyqtSlot(dict)
@@ -78,6 +79,29 @@ class VistaGraficosBanco(QWidget):
                     self.label_rpm.setText(f"Velocidad: {valor:.1f} RPM")
                 elif clave == "pot1":
                     self.label_pot.setText(f"Potencia: {valor:.2f} W")
+
+    def iniciar_render(self):
+        """Inicia el refresco periódico de gráficos en tiempo real."""
+        if not self.timer_render.isActive():
+            self.timer_render.start()
+
+    def detener_render(self):
+        """Detiene el refresco periódico dejando el último frame visible."""
+        if self.timer_render.isActive():
+            self.timer_render.stop()
+        self.renderizar_graficos()
+
+    def reiniciar_datos(self):
+        """Limpia el historial en memoria y reinicia las curvas y etiquetas a cero."""
+        for clave in self.datos:
+            self.datos[clave].clear()
+            self.datos[clave].extend([0.0] * self.max_pts)
+        for plot in self.plots.values():
+            plot.setXRange(0, self.max_pts - 1)
+            plot.enableAutoRange(axis=pg.ViewBox.YAxis, enable=True)
+        self.label_rpm.setText("Velocidad: 0.0 RPM")
+        self.label_pot.setText("Potencia: 0.00 W")
+        self.renderizar_graficos()
 
     def renderizar_graficos(self):
         """Le pasa los datos actualizados al motor OpenGL de PyQtGraph."""

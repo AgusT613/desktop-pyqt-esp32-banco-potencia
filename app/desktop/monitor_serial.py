@@ -90,7 +90,8 @@ class MonitorSerial(QObject):
 
             try:
                 datos_json = json.loads(linea)
-                self.datos_recibidos.emit(datos_json)
+                if isinstance(datos_json, dict):
+                    self.datos_recibidos.emit(datos_json)
             except json.JSONDecodeError:
                 continue
 
