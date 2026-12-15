@@ -129,7 +129,3 @@ class FormParametrosBancoPotencia(QGroupBox):
             "diametro": valor_diametro / 100.0,  # Convertir cm a metros para el ESP32
         }
         self.parametros_enviados.emit(comando)
-
-        QMessageBox.information(
-            self, "Éxito", f"Parámetros enviados al ESP32: {valor_peso} kg y {valor_diametro} cm"
-        )
