@@ -24,6 +24,7 @@ class DashboardApp(QMainWindow):
         super().__init__()
         self.setWindowTitle("Dashboard - Banco de Potencia")
         self._exportacion_habilitada = False
+        self._lectura_activa = False
         self._inicio_sesion_monotonic: float | None = None
         self.exportador = ExportadorDatos()
 
@@ -150,18 +151,24 @@ class DashboardApp(QMainWindow):
                 f"No se pudo iniciar el archivo CSV:\n{exc}",
             )
 
-    def _finalizar_archivo_exportacion(self, notificar: bool = True):
-        """Cierra el CSV activo y opcionalmente notifica al usuario el archivo guardado."""
+    def _cerrar_archivo_exportacion(self) -> tuple[str | None, int]:
+        """Cierra el CSV activo sin mostrar diálogos modales."""
         ruta_guardada, total_muestras = self.exportador.cerrar_archivo()
         if ruta_guardada and total_muestras > 0:
             print(f"Sesión CSV guardada ({total_muestras} muestras): {ruta_guardada}")
-            if notificar:
-                QMessageBox.information(
-                    self,
-                    "Exportación Finalizada",
-                    f"Se guardaron {total_muestras} muestras en:\n{Path(ruta_guardada).name}\n\n"
-                    f"Carpeta: {Path(ruta_guardada).parent}",
-                )
+        return ruta_guardada, total_muestras
+
+    def _notificar_exportacion_guardada(
+        self, ruta_guardada: str | None, total_muestras: int
+    ):
+        """Muestra la confirmación de archivo guardado una vez detenido el flujo."""
+        if ruta_guardada and total_muestras > 0:
+            QMessageBox.information(
+                self,
+                "Exportación Finalizada",
+                f"Se guardaron {total_muestras} muestras en:\n{Path(ruta_guardada).name}\n\n"
+                f"Carpeta: {Path(ruta_guardada).parent}",
+            )
 
     def iniciar_lectura(self, puerto: str, baudrate: int):
         """Valida parámetros iniciales, abre el serial y envía la configuración al ESP32."""
@@ -182,6 +189,7 @@ class DashboardApp(QMainWindow):
         self.worker.configurar(puerto, baudrate)
         self.panel_estado.reiniciar_metricas()
         if self.worker.conectar():
+            self._lectura_activa = True
             self.worker.enviar_comando(comando_params)
             print(f"Parámetros iniciales enviados al banco: {comando_params}")
             self.form_parametros.set_habilitado(False, comando_params)
@@ -194,21 +202,27 @@ class DashboardApp(QMainWindow):
             self._actualizar_indicador_exportacion()
 
     def detener_lectura(self, notificar_exportacion: bool = True):
-        """Detiene la lectura del puerto serial, cierra el CSV activo y libera controles."""
-        self._finalizar_archivo_exportacion(notificar=notificar_exportacion)
+        """Detiene el serial y cierra el CSV antes de mostrar cualquier diálogo modal."""
+        self._lectura_activa = False
+        ruta_guardada, total_muestras = self._cerrar_archivo_exportacion()
         self.worker.detener()
         self.vista_graficos.detener_render()
         self.form_parametros.set_habilitado(True)
         self._actualizar_indicador_exportacion()
+        if notificar_exportacion:
+            self._notificar_exportacion_guardada(ruta_guardada, total_muestras)
 
     def _on_estado_serial_cambiado(self, conectado: bool, mensaje: str):
         self.panel_conexion.actualizar_estado(conectado, mensaje)
         self.panel_estado.actualizar_conexion(conectado, mensaje)
         if not conectado:
+            self._lectura_activa = False
             self.vista_graficos.detener_render()
             self.form_parametros.set_habilitado(True)
-            if self.exportador.esta_grabando():
-                self._finalizar_archivo_exportacion(notificar=True)
+            ruta_guardada, total_muestras = self._cerrar_archivo_exportacion()
+            self._actualizar_indicador_exportacion()
+            self._notificar_exportacion_guardada(ruta_guardada, total_muestras)
+            return
         self._actualizar_indicador_exportacion()
 
     def _on_exportacion_cambiada(self, habilitada: bool):
@@ -220,34 +234,41 @@ class DashboardApp(QMainWindow):
                 return
 
         self._exportacion_habilitada = habilitada
-        if habilitada and self.worker.esta_conectado():
+        if habilitada and self._lectura_activa and self.worker.esta_conectado():
             if self._inicio_sesion_monotonic is None:
                 self._inicio_sesion_monotonic = time.monotonic()
             self._iniciar_archivo_exportacion()
+            self._actualizar_indicador_exportacion()
         elif not habilitada and self.exportador.esta_grabando():
-            self._finalizar_archivo_exportacion(notificar=True)
-
-        self._actualizar_indicador_exportacion()
+            ruta_guardada, total_muestras = self._cerrar_archivo_exportacion()
+            self._actualizar_indicador_exportacion()
+            self._notificar_exportacion_guardada(ruta_guardada, total_muestras)
+        else:
+            self._actualizar_indicador_exportacion()
 
     def _procesar_datos_recibidos(self, datos_json: dict):
         """Actualiza los gráficos en vivo, el estado del hardware y el CSV activo."""
+        if not self._lectura_activa:
+            return
+
         self.vista_graficos.actualizar_datos(datos_json)
         self.panel_estado.registrar_paquete(datos_json)
 
-        if self._exportacion_habilitada and self.worker.esta_conectado():
-            if not self.exportador.esta_grabando():
-                self._iniciar_archivo_exportacion()
-            if self.exportador.esta_grabando():
-                if self._inicio_sesion_monotonic is None:
-                    self._inicio_sesion_monotonic = time.monotonic()
-                tiempo_seg = time.monotonic() - self._inicio_sesion_monotonic
-                self.exportador.registrar_muestra(
-                    timestamp_iso=datetime.now().isoformat(timespec="milliseconds"),
-                    tiempo_seg=tiempo_seg,
-                    rpm1=float(datos_json.get("rpm1", 0.0)),
-                    pot1=float(datos_json.get("pot1", 0.0)),
-                )
-                self._actualizar_indicador_exportacion()
+        if (
+            self._exportacion_habilitada
+            and self.worker.esta_conectado()
+            and self.exportador.esta_grabando()
+        ):
+            if self._inicio_sesion_monotonic is None:
+                self._inicio_sesion_monotonic = time.monotonic()
+            tiempo_seg = time.monotonic() - self._inicio_sesion_monotonic
+            self.exportador.registrar_muestra(
+                timestamp_iso=datetime.now().isoformat(timespec="milliseconds"),
+                tiempo_seg=tiempo_seg,
+                rpm1=float(datos_json.get("rpm1", 0.0)),
+                pot1=float(datos_json.get("pot1", 0.0)),
+            )
+            self._actualizar_indicador_exportacion()
 
     def _actualizar_indicador_exportacion(self):
         self.panel_conexion.actualizar_estado_exportacion(
