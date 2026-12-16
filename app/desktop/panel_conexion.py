@@ -26,6 +26,7 @@ class PanelConexionSerial(QGroupBox):
     iniciar_lectura_solicitada = pyqtSignal(str, int)
     detener_lectura_solicitada = pyqtSignal()
     exportacion_cambiada = pyqtSignal(bool)
+    carpeta_exportacion_solicitada = pyqtSignal()
 
     def __init__(self, title: str = "Conexión y Control Serial", parent=None):
         super().__init__(title, parent)
@@ -61,6 +62,12 @@ class PanelConexionSerial(QGroupBox):
         self.btn_exportar.setCheckable(True)
         self.btn_exportar.toggled.connect(self._on_exportar_toggled)
 
+        self.btn_carpeta = QPushButton("Carpeta...")
+        self.btn_carpeta.clicked.connect(self.carpeta_exportacion_solicitada.emit)
+
+        self.label_carpeta = QLabel("Sin carpeta seleccionada")
+        self.label_carpeta.setStyleSheet("color: #aaaaaa; font-weight: normal;")
+
         self.label_estado = QLabel("Estado: Desconectado")
         self.label_estado.setStyleSheet("color: #aaaaaa; font-weight: normal;")
 
@@ -85,10 +92,15 @@ class PanelConexionSerial(QGroupBox):
         fila_exportacion.addWidget(self.btn_exportar)
         fila_exportacion.addWidget(self.label_exportacion, stretch=1)
 
+        fila_carpeta = QHBoxLayout()
+        fila_carpeta.addWidget(self.btn_carpeta)
+        fila_carpeta.addWidget(self.label_carpeta, stretch=1)
+
         layout.addRow("Puerto:", fila_puerto)
         layout.addRow("Baudrate:", self.combo_baudrate)
         layout.addRow("Lectura:", fila_lectura)
         layout.addRow("Exportación:", fila_exportacion)
+        layout.addRow("Destino CSV:", fila_carpeta)
         layout.addRow(self.label_estado)
 
         self.setLayout(layout)
@@ -205,6 +217,27 @@ class PanelConexionSerial(QGroupBox):
     def esta_exportacion_habilitada(self) -> bool:
         """Indica si el botón de exportación en tiempo real está activado."""
         return self.btn_exportar.isChecked()
+
+    def set_exportacion_activada(self, activada: bool):
+        """Actualiza el estado del botón de exportación sin re-disparar la señal."""
+        self.btn_exportar.blockSignals(True)
+        self.btn_exportar.setChecked(activada)
+        self.btn_exportar.setText(
+            "Exportar Datos: ON" if activada else "Exportar Datos: OFF"
+        )
+        self.btn_exportar.blockSignals(False)
+
+    def actualizar_carpeta_exportacion(self, carpeta: str):
+        """Muestra la carpeta de exportación seleccionada con tooltip de ruta completa."""
+        if carpeta:
+            texto = carpeta if len(carpeta) <= 38 else f"...{carpeta[-35:]}"
+            self.label_carpeta.setText(texto)
+            self.label_carpeta.setToolTip(carpeta)
+            self.label_carpeta.setStyleSheet("color: #d4d4d4; font-weight: normal;")
+        else:
+            self.label_carpeta.setText("Sin carpeta seleccionada")
+            self.label_carpeta.setToolTip("")
+            self.label_carpeta.setStyleSheet("color: #aaaaaa; font-weight: normal;")
 
     def set_configuracion_habilitada(self, habilitada: bool):
         """Habilita o bloquea los selectores de puerto y baudrate."""
