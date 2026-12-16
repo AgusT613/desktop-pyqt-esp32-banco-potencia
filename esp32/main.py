@@ -1,3 +1,23 @@
+"""
+Firmware MicroPython para ESP32 - Banco de Potencia.
+
+Esquema JSON sobre serial (115200 baudios, una línea JSON por mensaje):
+- Entrada (PC -> ESP32):
+  {"cmd": "set_params", "masa": <float kg>, "diametro": <float m>}
+- Salida (ESP32 -> PC):
+  {
+    "rpm1": <float>,         # Velocidad del motor 1 en RPM
+    "pot1": <float>,         # Potencia inercial estimada en Watts
+    "pulsos1": <int>,        # Pulsos del sensor Hall en el último intervalo
+    "dt_ms": <float>,        # Intervalo real de muestreo en ms
+    "adc_pot": <int>,        # Lectura cruda del potenciómetro (0-65535)
+    "pwm_duty": <int>,       # Duty cycle actual del PWM del motor (0-65535)
+    "mem_free": <int>,       # Memoria RAM libre del ESP32 en bytes
+    "uptime_ms": <int>       # Tiempo desde arranque en ms
+  }
+"""
+
+import gc
 import sys
 import select
 import json
@@ -155,12 +175,16 @@ try:
             # 4. Actualizar estado (Vf se convierte en el Vo del próximo ciclo)
             rpm1_anterior = rpm1_actual
 
-            # 5. Construir y enviar la trama JSON a la PC
+            # 5. Construir y enviar la trama JSON de telemetría a la PC
             datos = {
                 "rpm1": rpm1_actual,
                 "pot1": potencia1,
-                # "adc_potenciometro": duty_cicle,
-                # "pwm_motor": motor_pwm.duty_u16(),
+                "pulsos1": p1,
+                "dt_ms": round(dt_seg * 1000.0, 1),
+                "adc_pot": duty_cicle,
+                "pwm_duty": motor_pwm.duty_u16(),
+                "mem_free": gc.mem_free(),
+                "uptime_ms": time.ticks_ms(),
             }
             print(json.dumps(datos))
 

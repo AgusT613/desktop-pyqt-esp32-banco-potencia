@@ -1,3 +1,22 @@
+"""
+Monitor serial asíncrono basado en QSerialPort para comunicación JSON por líneas.
+
+Esquema JSON esperado (coordinado con esp32/main.py):
+- Salida hacia ESP32 (PC -> ESP32):
+  {"cmd": "set_params", "masa": <float kg>, "diametro": <float m>}
+- Entrada desde ESP32 (ESP32 -> PC):
+  {
+    "rpm1": <float>,         # Requerido: velocidad en RPM
+    "pot1": <float>,         # Requerido: potencia inercial en W
+    "pulsos1": <int>,        # Opcional: pulsos del sensor Hall en el intervalo
+    "dt_ms": <float>,        # Opcional: intervalo real de muestreo (ms)
+    "adc_pot": <int>,        # Opcional: lectura ADC del potenciómetro (0-65535)
+    "pwm_duty": <int>,       # Opcional: duty PWM del motor (0-65535)
+    "mem_free": <int>,       # Opcional: RAM libre del ESP32 (bytes)
+    "uptime_ms": <int>       # Opcional: tiempo encendido del ESP32 (ms)
+  }
+"""
+
 import json
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 from PyQt6.QtSerialPort import QSerialPort, QSerialPortInfo
@@ -5,6 +24,7 @@ from PyQt6.QtSerialPort import QSerialPort, QSerialPortInfo
 
 class MonitorSerial(QObject):
     datos_recibidos = pyqtSignal(dict)
+    linea_invalida = pyqtSignal(str)
     error_ocurrido = pyqtSignal(str)
     estado_cambiado = pyqtSignal(bool, str)
 
@@ -92,7 +112,10 @@ class MonitorSerial(QObject):
                 datos_json = json.loads(linea)
                 if isinstance(datos_json, dict):
                     self.datos_recibidos.emit(datos_json)
+                else:
+                    self.linea_invalida.emit(linea)
             except json.JSONDecodeError:
+                self.linea_invalida.emit(linea)
                 continue
 
     @pyqtSlot(QSerialPort.SerialPortError)

@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
 from desktop.exportador_datos import ExportadorDatos
 from desktop.form_parametros import FormParametrosBancoPotencia
 from desktop.panel_conexion import PanelConexionSerial
+from desktop.panel_estado_hardware import PanelEstadoHardware
 from desktop.vista_graficos import VistaGraficosBanco
 from desktop.vista_grafico_estatico import VistaGraficoEstatico
 from desktop import monitor_serial
@@ -59,6 +60,10 @@ class DashboardApp(QMainWindow):
             "Parámetros del Banco de Potencia", parent=self
         )
         layout_superior.addWidget(self.form_parametros)
+
+        # Panel de diagnóstico y estado de salud del hardware
+        self.panel_estado = PanelEstadoHardware("Estado del Hardware", parent=self)
+        layout_superior.addWidget(self.panel_estado)
 
         layout_principal.addLayout(layout_superior)
 
@@ -109,6 +114,7 @@ class DashboardApp(QMainWindow):
             parent=self,
         )
         self.worker.datos_recibidos.connect(self._procesar_datos_recibidos)
+        self.worker.linea_invalida.connect(self.panel_estado.registrar_linea_invalida)
         self.worker.estado_cambiado.connect(self._on_estado_serial_cambiado)
         self.worker.error_ocurrido.connect(self._mostrar_error_serial)
 
@@ -174,6 +180,7 @@ class DashboardApp(QMainWindow):
                 self.panel_conexion.set_exportacion_activada(False)
 
         self.worker.configurar(puerto, baudrate)
+        self.panel_estado.reiniciar_metricas()
         if self.worker.conectar():
             self.worker.enviar_comando(comando_params)
             print(f"Parámetros iniciales enviados al banco: {comando_params}")
@@ -196,6 +203,7 @@ class DashboardApp(QMainWindow):
 
     def _on_estado_serial_cambiado(self, conectado: bool, mensaje: str):
         self.panel_conexion.actualizar_estado(conectado, mensaje)
+        self.panel_estado.actualizar_conexion(conectado, mensaje)
         if not conectado:
             self.vista_graficos.detener_render()
             self.form_parametros.set_habilitado(True)
@@ -222,8 +230,9 @@ class DashboardApp(QMainWindow):
         self._actualizar_indicador_exportacion()
 
     def _procesar_datos_recibidos(self, datos_json: dict):
-        """Actualiza los gráficos en vivo y escribe en CSV si la exportación está activa."""
+        """Actualiza los gráficos en vivo, el estado del hardware y el CSV activo."""
         self.vista_graficos.actualizar_datos(datos_json)
+        self.panel_estado.registrar_paquete(datos_json)
 
         if self._exportacion_habilitada and self.worker.esta_conectado():
             if not self.exportador.esta_grabando():
@@ -248,6 +257,7 @@ class DashboardApp(QMainWindow):
         )
 
     def _mostrar_error_serial(self, mensaje: str):
+        self.panel_estado.registrar_error_serial(mensaje)
         QMessageBox.warning(self, "Error de Conexión Serial", mensaje)
 
     def closeEvent(self, event):
