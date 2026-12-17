@@ -12,193 +12,190 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QMessageBox,
 )
-from desktop.exportador_datos import ExportadorDatos
-from desktop.form_parametros import FormParametrosBancoPotencia
-from desktop.panel_conexion import PanelConexionSerial
-from desktop.panel_estado_hardware import PanelEstadoHardware
-from desktop.tema import (
-    TEMA_CLARO,
-    TEMA_OSCURO,
-    TEMA_POR_DEFECTO,
-    normalizar_tema,
-    obtener_stylesheet_app,
+from desktop.connection_panel import ConnectionPanel
+from desktop.data_exporter import DataExporter
+from desktop.hardware_status_panel import HardwareStatusPanel
+from desktop.live_charts_view import LiveChartsView
+from desktop.parameters_form import ParametersForm
+from desktop.serial_monitor import SerialMonitor
+from desktop.static_chart_view import StaticChartView
+from desktop.theme import (
+    DARK_THEME,
+    DEFAULT_THEME,
+    LIGHT_THEME,
+    get_app_stylesheet,
+    normalize_theme,
 )
-from desktop.vista_graficos import VistaGraficosBanco
-from desktop.vista_grafico_estatico import VistaGraficoEstatico
-from desktop import monitor_serial
 
 
 class DashboardApp(QMainWindow):
-    def __init__(self, tema: str = TEMA_POR_DEFECTO):
+    """Main power-bench desktop application window."""
+
+    def __init__(self, theme: str = DEFAULT_THEME):
         super().__init__()
         self.setWindowTitle("Dashboard - Banco de Potencia")
-        self._tema = normalizar_tema(tema)
-        self._exportacion_habilitada = False
-        self._lectura_activa = False
-        self._inicio_sesion_monotonic: float | None = None
-        self.exportador = ExportadorDatos()
+        self._theme = normalize_theme(theme)
+        self._export_enabled = False
+        self._reading_active = False
+        self._session_start_monotonic: float | None = None
+        self.exporter = DataExporter()
 
-        self._configurar_ui()
-        self.aplicar_tema(self._tema)
-        self._iniciar_servicios()
+        self._setup_ui()
+        self.apply_theme(self._theme)
+        self._init_services()
 
-    def _configurar_ui(self):
+    def _setup_ui(self):
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
 
-        # --- Pestaña 1: Monitoreo en Tiempo Real ---
-        tab_tiempo_real = QWidget()
-        tab_tiempo_real.setObjectName("tab_pagina")
-        layout_principal = QVBoxLayout(tab_tiempo_real)
+        # --- Tab 1: Real-time monitoring ---
+        live_tab = QWidget()
+        live_tab.setObjectName("tab_page")
+        main_layout = QVBoxLayout(live_tab)
 
-        # Fila superior de configuración (conexión serial + parámetros del banco)
-        layout_superior = QHBoxLayout()
+        # Top control row (serial connection + bench parameters + hardware health)
+        top_row = QHBoxLayout()
 
-        self.panel_conexion = PanelConexionSerial(
-            "Conexión y Control Serial", tema=self._tema, parent=self
+        self.connection_panel = ConnectionPanel(
+            "Conexión y Control Serial", theme=self._theme, parent=self
         )
-        self.panel_conexion.iniciar_lectura_solicitada.connect(self.iniciar_lectura)
-        self.panel_conexion.detener_lectura_solicitada.connect(self.detener_lectura)
-        self.panel_conexion.exportacion_cambiada.connect(self._on_exportacion_cambiada)
-        self.panel_conexion.carpeta_exportacion_solicitada.connect(
-            self.seleccionar_carpeta_exportacion
+        self.connection_panel.start_reading_requested.connect(self.start_reading)
+        self.connection_panel.stop_reading_requested.connect(self.stop_reading)
+        self.connection_panel.export_toggled.connect(self._on_export_toggled)
+        self.connection_panel.export_folder_requested.connect(
+            self.select_export_folder
         )
-        self.panel_conexion.actualizar_carpeta_exportacion(
-            self.exportador.obtener_carpeta()
+        self.connection_panel.update_export_folder(self.exporter.get_folder())
+        top_row.addWidget(self.connection_panel)
+
+        self.parameters_form = ParametersForm(
+            "Parámetros del Banco de Potencia", theme=self._theme, parent=self
         )
-        layout_superior.addWidget(self.panel_conexion)
+        top_row.addWidget(self.parameters_form)
 
-        # Formulario modularizado para la configuración inicial del banco
-        self.form_parametros = FormParametrosBancoPotencia(
-            "Parámetros del Banco de Potencia", tema=self._tema, parent=self
+        self.hardware_status = HardwareStatusPanel(
+            "Estado del Hardware", theme=self._theme, parent=self
         )
-        layout_superior.addWidget(self.form_parametros)
+        top_row.addWidget(self.hardware_status)
 
-        # Panel de diagnóstico y estado de salud del hardware
-        self.panel_estado = PanelEstadoHardware(
-            "Estado del Hardware", tema=self._tema, parent=self
-        )
-        layout_superior.addWidget(self.panel_estado)
+        main_layout.addLayout(top_row)
 
-        layout_principal.addLayout(layout_superior)
+        self.live_charts = LiveChartsView(theme=self._theme, parent=self)
+        main_layout.addWidget(self.live_charts)
 
-        # Vista de gráficos modularizada
-        self.vista_graficos = VistaGraficosBanco(tema=self._tema, parent=self)
-        layout_principal.addWidget(self.vista_graficos)
+        self.tabs.addTab(live_tab, "Tiempo Real")
 
-        self.tabs.addTab(tab_tiempo_real, "Tiempo Real")
-
-        # --- Pestaña 2: Gráfico Estático desde CSV ---
-        self.vista_estatica = VistaGraficoEstatico(
-            proveedor_carpeta=self.exportador.obtener_carpeta,
-            tema=self._tema,
+        # --- Tab 2: Static CSV chart viewer ---
+        self.static_chart = StaticChartView(
+            folder_provider=self.exporter.get_folder,
+            theme=self._theme,
             parent=self,
         )
-        self.vista_estatica.setObjectName("tab_pagina")
-        self.tabs.addTab(self.vista_estatica, "Gráfico Estático")
+        self.static_chart.setObjectName("tab_page")
+        self.tabs.addTab(self.static_chart, "Gráfico Estático")
 
-        # Botón de cambio de tema en la esquina superior derecha de las pestañas
-        contenedor_tema = QWidget()
-        contenedor_tema.setObjectName("contenedor_tema")
-        layout_tema = QHBoxLayout(contenedor_tema)
-        layout_tema.setContentsMargins(0, 2, 6, 2)
-        self.btn_tema = QPushButton()
-        self.btn_tema.setObjectName("btn_tema")
-        self.btn_tema.clicked.connect(self.alternar_tema)
-        layout_tema.addWidget(self.btn_tema)
-        self.tabs.setCornerWidget(contenedor_tema, Qt.Corner.TopRightCorner)
+        # Theme switch button in the top-right corner of the tab bar
+        theme_container = QWidget()
+        theme_container.setObjectName("theme_container")
+        theme_layout = QHBoxLayout(theme_container)
+        theme_layout.setContentsMargins(0, 2, 6, 2)
+        self.btn_theme = QPushButton()
+        self.btn_theme.setObjectName("btn_theme")
+        self.btn_theme.clicked.connect(self.toggle_theme)
+        theme_layout.addWidget(self.btn_theme)
+        self.tabs.setCornerWidget(theme_container, Qt.Corner.TopRightCorner)
 
-    def aplicar_tema(self, tema: str):
-        """Aplica el tema ('light' o 'dark') a toda la aplicación y sus gráficos."""
-        self._tema = normalizar_tema(tema)
-        self.setStyleSheet(obtener_stylesheet_app(self._tema))
-        self.panel_conexion.aplicar_tema(self._tema)
-        self.form_parametros.aplicar_tema(self._tema)
-        self.panel_estado.aplicar_tema(self._tema)
-        self.vista_graficos.aplicar_tema(self._tema)
-        self.vista_estatica.aplicar_tema(self._tema)
+    def apply_theme(self, theme: str):
+        """Apply the requested theme ('light' or 'dark') across the app and plots."""
+        self._theme = normalize_theme(theme)
+        self.setStyleSheet(get_app_stylesheet(self._theme))
+        self.connection_panel.apply_theme(self._theme)
+        self.parameters_form.apply_theme(self._theme)
+        self.hardware_status.apply_theme(self._theme)
+        self.live_charts.apply_theme(self._theme)
+        self.static_chart.apply_theme(self._theme)
 
-        if self._tema == TEMA_CLARO:
-            self.btn_tema.setText("Tema: Claro (Cambiar a Oscuro)")
+        if self._theme == LIGHT_THEME:
+            self.btn_theme.setText("Tema: Claro (Cambiar a Oscuro)")
         else:
-            self.btn_tema.setText("Tema: Oscuro (Cambiar a Claro)")
+            self.btn_theme.setText("Tema: Oscuro (Cambiar a Claro)")
 
-    def alternar_tema(self):
-        """Alterna entre tema claro ('light') y tema oscuro ('dark')."""
-        siguiente = TEMA_OSCURO if self._tema == TEMA_CLARO else TEMA_CLARO
-        self.aplicar_tema(siguiente)
+    def toggle_theme(self):
+        """Toggle between light and dark themes."""
+        next_theme = DARK_THEME if self._theme == LIGHT_THEME else LIGHT_THEME
+        self.apply_theme(next_theme)
 
-    def obtener_tema(self) -> str:
-        """Devuelve el tema activo ('light' o 'dark')."""
-        return self._tema
+    def get_theme(self) -> str:
+        """Return the active theme name ('light' or 'dark')."""
+        return self._theme
 
-    def _iniciar_servicios(self):
-        """Inicializa el monitor serial y sus conexiones de señales."""
-        self.worker = monitor_serial.MonitorSerial(
-            puerto=self.panel_conexion.obtener_puerto(),
-            baudrate=self.panel_conexion.obtener_baudrate(),
+    def _init_services(self):
+        """Initialize the serial monitor and connect its Qt signals."""
+        self.serial_worker = SerialMonitor(
+            port=self.connection_panel.get_port(),
+            baudrate=self.connection_panel.get_baudrate(),
             parent=self,
         )
-        self.worker.datos_recibidos.connect(self._procesar_datos_recibidos)
-        self.worker.linea_invalida.connect(self.panel_estado.registrar_linea_invalida)
-        self.worker.estado_cambiado.connect(self._on_estado_serial_cambiado)
-        self.worker.error_ocurrido.connect(self._mostrar_error_serial)
+        self.serial_worker.data_received.connect(self._process_incoming_data)
+        self.serial_worker.invalid_line.connect(
+            self.hardware_status.record_invalid_line
+        )
+        self.serial_worker.state_changed.connect(self._on_serial_state_changed)
+        self.serial_worker.error_occurred.connect(self._show_serial_error)
 
-    def seleccionar_carpeta_exportacion(self) -> bool:
-        """Permite al usuario elegir la carpeta donde se guardarán los CSV."""
-        carpeta = QFileDialog.getExistingDirectory(
+    def select_export_folder(self) -> bool:
+        """Open a folder picker to select where CSV session files are saved."""
+        folder = QFileDialog.getExistingDirectory(
             self,
             "Seleccionar carpeta para exportar CSV",
-            self.exportador.obtener_carpeta(),
+            self.exporter.get_folder(),
         )
-        if carpeta:
-            self.exportador.establecer_carpeta(carpeta)
-            self.panel_conexion.actualizar_carpeta_exportacion(carpeta)
+        if folder:
+            self.exporter.set_folder(folder)
+            self.connection_panel.update_export_folder(folder)
             return True
         return False
 
-    def _iniciar_archivo_exportacion(self):
-        """Abre un nuevo archivo CSV si la exportación está habilitada y hay carpeta."""
-        if not self._exportacion_habilitada or self.exportador.esta_grabando():
+    def _start_export_file(self):
+        """Create a new CSV session file if export is enabled and not yet recording."""
+        if not self._export_enabled or self.exporter.is_recording():
             return
         try:
-            ruta = self.exportador.iniciar_archivo(
-                masa_kg=self.form_parametros.obtener_peso_volante_kg(),
-                diametro_cm=self.form_parametros.obtener_diametro_volante_cm(),
+            path = self.exporter.start_file(
+                mass_kg=self.parameters_form.get_flywheel_mass_kg(),
+                diameter_cm=self.parameters_form.get_flywheel_diameter_cm(),
             )
-            print(f"Exportando sesión en: {ruta}")
+            print(f"Exporting session to: {path}")
         except Exception as exc:
-            self._exportacion_habilitada = False
-            self.panel_conexion.set_exportacion_activada(False)
+            self._export_enabled = False
+            self.connection_panel.set_export_checked(False)
             QMessageBox.warning(
                 self,
                 "Error de Exportación",
                 f"No se pudo iniciar el archivo CSV:\n{exc}",
             )
 
-    def _cerrar_archivo_exportacion(self) -> tuple[str | None, int]:
-        """Cierra el CSV activo sin mostrar diálogos modales."""
-        ruta_guardada, total_muestras = self.exportador.cerrar_archivo()
-        if ruta_guardada and total_muestras > 0:
-            print(f"Sesión CSV guardada ({total_muestras} muestras): {ruta_guardada}")
-        return ruta_guardada, total_muestras
+    def _close_export_file(self) -> tuple[str | None, int]:
+        """Close the active CSV file without opening any modal dialog."""
+        saved_path, sample_count = self.exporter.close_file()
+        if saved_path and sample_count > 0:
+            print(f"Saved CSV session ({sample_count} samples): {saved_path}")
+        return saved_path, sample_count
 
-    def _notificar_exportacion_guardada(
-        self, ruta_guardada: str | None, total_muestras: int
-    ):
-        """Muestra la confirmación de archivo guardado una vez detenido el flujo."""
-        if ruta_guardada and total_muestras > 0:
+    def _notify_export_saved(self, saved_path: str | None, sample_count: int):
+        """Show confirmation dialog once reading and file writing have fully stopped."""
+        if saved_path and sample_count > 0:
             QMessageBox.information(
                 self,
                 "Exportación Finalizada",
-                f"Se guardaron {total_muestras} muestras en:\n{Path(ruta_guardada).name}\n\n"
-                f"Carpeta: {Path(ruta_guardada).parent}",
+                f"Se guardaron {sample_count} muestras en:\n{Path(saved_path).name}\n\n"
+                f"Carpeta: {Path(saved_path).parent}",
             )
 
-    def iniciar_lectura(self, puerto: str, baudrate: int):
-        """Valida parámetros iniciales, abre el serial y envía la configuración al ESP32."""
-        comando_params = self.form_parametros.obtener_comando_parametros()
-        if comando_params is None:
+    def start_reading(self, port: str, baudrate: int):
+        """Validate initial bench params, open serial port, and send config to ESP32."""
+        params_command = self.parameters_form.build_params_command()
+        if params_command is None:
             QMessageBox.warning(
                 self,
                 "Parámetros inválidos",
@@ -206,108 +203,108 @@ class DashboardApp(QMainWindow):
             )
             return
 
-        if self._exportacion_habilitada and not self.exportador.obtener_carpeta():
-            if not self.seleccionar_carpeta_exportacion():
-                self._exportacion_habilitada = False
-                self.panel_conexion.set_exportacion_activada(False)
+        if self._export_enabled and not self.exporter.get_folder():
+            if not self.select_export_folder():
+                self._export_enabled = False
+                self.connection_panel.set_export_checked(False)
 
-        self.worker.configurar(puerto, baudrate)
-        self.panel_estado.reiniciar_metricas()
-        if self.worker.conectar():
-            self._lectura_activa = True
-            self.worker.enviar_comando(comando_params)
-            print(f"Parámetros iniciales enviados al banco: {comando_params}")
-            self.form_parametros.set_habilitado(False, comando_params)
+        self.serial_worker.configure(port, baudrate)
+        self.hardware_status.reset_metrics()
+        if self.serial_worker.connect_port():
+            self._reading_active = True
+            self.serial_worker.send_command(params_command)
+            print(f"Initial parameters sent to bench: {params_command}")
+            self.parameters_form.set_inputs_enabled(False, params_command)
 
-            self._inicio_sesion_monotonic = time.monotonic()
-            self.vista_graficos.reiniciar_datos()
-            self.vista_graficos.iniciar_render()
-            if self._exportacion_habilitada:
-                self._iniciar_archivo_exportacion()
-            self._actualizar_indicador_exportacion()
+            self._session_start_monotonic = time.monotonic()
+            self.live_charts.reset_data()
+            self.live_charts.start_rendering()
+            if self._export_enabled:
+                self._start_export_file()
+            self._update_export_indicator()
 
-    def detener_lectura(self, notificar_exportacion: bool = True):
-        """Detiene el serial y cierra el CSV antes de mostrar cualquier diálogo modal."""
-        self._lectura_activa = False
-        ruta_guardada, total_muestras = self._cerrar_archivo_exportacion()
-        self.worker.detener()
-        self.vista_graficos.detener_render()
-        self.form_parametros.set_habilitado(True)
-        self._actualizar_indicador_exportacion()
-        if notificar_exportacion:
-            self._notificar_exportacion_guardada(ruta_guardada, total_muestras)
+    def stop_reading(self, notify_export: bool = True):
+        """Stop serial acquisition and close CSV before showing any modal dialog."""
+        self._reading_active = False
+        saved_path, sample_count = self._close_export_file()
+        self.serial_worker.stop()
+        self.live_charts.stop_rendering()
+        self.parameters_form.set_inputs_enabled(True)
+        self._update_export_indicator()
+        if notify_export:
+            self._notify_export_saved(saved_path, sample_count)
 
-    def _on_estado_serial_cambiado(self, conectado: bool, mensaje: str):
-        self.panel_conexion.actualizar_estado(conectado, mensaje)
-        self.panel_estado.actualizar_conexion(conectado, mensaje)
-        if not conectado:
-            self._lectura_activa = False
-            self.vista_graficos.detener_render()
-            self.form_parametros.set_habilitado(True)
-            ruta_guardada, total_muestras = self._cerrar_archivo_exportacion()
-            self._actualizar_indicador_exportacion()
-            self._notificar_exportacion_guardada(ruta_guardada, total_muestras)
+    def _on_serial_state_changed(self, connected: bool, message: str):
+        self.connection_panel.update_connection_status(connected, message)
+        self.hardware_status.update_connection(connected, message)
+        if not connected:
+            self._reading_active = False
+            self.live_charts.stop_rendering()
+            self.parameters_form.set_inputs_enabled(True)
+            saved_path, sample_count = self._close_export_file()
+            self._update_export_indicator()
+            self._notify_export_saved(saved_path, sample_count)
             return
-        self._actualizar_indicador_exportacion()
+        self._update_export_indicator()
 
-    def _on_exportacion_cambiada(self, habilitada: bool):
-        if habilitada and not self.exportador.obtener_carpeta():
-            if not self.seleccionar_carpeta_exportacion():
-                self._exportacion_habilitada = False
-                self.panel_conexion.set_exportacion_activada(False)
-                self._actualizar_indicador_exportacion()
+    def _on_export_toggled(self, enabled: bool):
+        if enabled and not self.exporter.get_folder():
+            if not self.select_export_folder():
+                self._export_enabled = False
+                self.connection_panel.set_export_checked(False)
+                self._update_export_indicator()
                 return
 
-        self._exportacion_habilitada = habilitada
-        if habilitada and self._lectura_activa and self.worker.esta_conectado():
-            if self._inicio_sesion_monotonic is None:
-                self._inicio_sesion_monotonic = time.monotonic()
-            self._iniciar_archivo_exportacion()
-            self._actualizar_indicador_exportacion()
-        elif not habilitada and self.exportador.esta_grabando():
-            ruta_guardada, total_muestras = self._cerrar_archivo_exportacion()
-            self._actualizar_indicador_exportacion()
-            self._notificar_exportacion_guardada(ruta_guardada, total_muestras)
+        self._export_enabled = enabled
+        if enabled and self._reading_active and self.serial_worker.is_connected():
+            if self._session_start_monotonic is None:
+                self._session_start_monotonic = time.monotonic()
+            self._start_export_file()
+            self._update_export_indicator()
+        elif not enabled and self.exporter.is_recording():
+            saved_path, sample_count = self._close_export_file()
+            self._update_export_indicator()
+            self._notify_export_saved(saved_path, sample_count)
         else:
-            self._actualizar_indicador_exportacion()
+            self._update_export_indicator()
 
-    def _procesar_datos_recibidos(self, datos_json: dict):
-        """Actualiza los gráficos en vivo, el estado del hardware y el CSV activo."""
-        if not self._lectura_activa:
+    def _process_incoming_data(self, payload: dict):
+        """Update live plots, hardware status panel, and active CSV file."""
+        if not self._reading_active:
             return
 
-        self.vista_graficos.actualizar_datos(datos_json)
-        self.panel_estado.registrar_paquete(datos_json)
+        self.live_charts.update_data(payload)
+        self.hardware_status.record_packet(payload)
 
         if (
-            self._exportacion_habilitada
-            and self.worker.esta_conectado()
-            and self.exportador.esta_grabando()
+            self._export_enabled
+            and self.serial_worker.is_connected()
+            and self.exporter.is_recording()
         ):
-            if self._inicio_sesion_monotonic is None:
-                self._inicio_sesion_monotonic = time.monotonic()
-            tiempo_seg = time.monotonic() - self._inicio_sesion_monotonic
-            self.exportador.registrar_muestra(
+            if self._session_start_monotonic is None:
+                self._session_start_monotonic = time.monotonic()
+            elapsed_s = time.monotonic() - self._session_start_monotonic
+            self.exporter.record_sample(
                 timestamp_iso=datetime.now().isoformat(timespec="milliseconds"),
-                tiempo_seg=tiempo_seg,
-                rpm1=float(datos_json.get("rpm1", 0.0)),
-                pot1=float(datos_json.get("pot1", 0.0)),
+                elapsed_s=elapsed_s,
+                rpm1=float(payload.get("rpm1", 0.0)),
+                power1=float(payload.get("power1", 0.0)),
             )
-            self._actualizar_indicador_exportacion()
+            self._update_export_indicator()
 
-    def _actualizar_indicador_exportacion(self):
-        self.panel_conexion.actualizar_estado_exportacion(
-            habilitada=self._exportacion_habilitada,
-            muestras=self.exportador.obtener_muestras(),
-            grabando=self.exportador.esta_grabando(),
+    def _update_export_indicator(self):
+        self.connection_panel.update_export_status(
+            enabled=self._export_enabled,
+            samples=self.exporter.get_sample_count(),
+            recording=self.exporter.is_recording(),
         )
 
-    def _mostrar_error_serial(self, mensaje: str):
-        self.panel_estado.registrar_error_serial(mensaje)
-        QMessageBox.warning(self, "Error de Conexión Serial", mensaje)
+    def _show_serial_error(self, message: str):
+        self.hardware_status.record_serial_error(message)
+        QMessageBox.warning(self, "Error de Conexión Serial", message)
 
     def closeEvent(self, event):
-        """Apaga los servicios y cierra el CSV activo de forma segura al cerrar la app."""
-        print("Cerrando aplicación...")
-        self.detener_lectura(notificar_exportacion=False)
+        """Safely close serial port and active CSV file on window close."""
+        print("Closing application...")
+        self.stop_reading(notify_export=False)
         event.accept()

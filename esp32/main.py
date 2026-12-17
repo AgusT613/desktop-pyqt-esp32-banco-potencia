@@ -1,19 +1,19 @@
 """
-Firmware MicroPython para ESP32 - Banco de Potencia.
+MicroPython firmware for ESP32 - Power Bench (Dynamometer).
 
-Esquema JSON sobre serial (115200 baudios, una línea JSON por mensaje):
-- Entrada (PC -> ESP32):
-  {"cmd": "set_params", "masa": <float kg>, "diametro": <float m>}
-- Salida (ESP32 -> PC):
+Line-delimited JSON protocol over USB serial (115200 baud):
+- Inbound command (PC -> ESP32):
+  {"cmd": "set_params", "mass": <float kg>, "diameter": <float m>}
+- Outbound telemetry (ESP32 -> PC):
   {
-    "rpm1": <float>,         # Velocidad del motor 1 en RPM
-    "pot1": <float>,         # Potencia inercial estimada en Watts
-    "pulsos1": <int>,        # Pulsos del sensor Hall en el último intervalo
-    "dt_ms": <float>,        # Intervalo real de muestreo en ms
-    "adc_pot": <int>,        # Lectura cruda del potenciómetro (0-65535)
-    "pwm_duty": <int>,       # Duty cycle actual del PWM del motor (0-65535)
-    "mem_free": <int>,       # Memoria RAM libre del ESP32 en bytes
-    "uptime_ms": <int>       # Tiempo desde arranque en ms
+    "rpm1": <float>,         # Motor 1 speed in RPM
+    "power1": <float>,       # Estimated inertial power in Watts
+    "pulses1": <int>,        # Hall sensor pulses counted in the last interval
+    "dt_ms": <float>,        # Actual sampling interval in ms
+    "adc_pot": <int>,        # Raw potentiometer ADC reading (0-65535)
+    "pwm_duty": <int>,       # Current motor PWM duty cycle (0-65535)
+    "mem_free": <int>,       # Free ESP32 RAM in bytes
+    "uptime_ms": <int>       # Uptime since boot in ms
   }
 """
 
@@ -27,173 +27,191 @@ import machine
 from machine import Pin, Timer, PWM, ADC
 import micropython
 
-# Reserva de memoria de emergencia para excepciones en IRQs de MicroPython
+# Reserve emergency memory buffer for exceptions inside MicroPython IRQs
 micropython.alloc_emergency_exception_buf(100)
 
 # ==========================================
-# 1. CONFIGURACIÓN DE HARDWARE (PINES)
+# 1. HARDWARE CONFIGURATION (PINS)
 # ==========================================
-# Configuracion PWM
-frecuencia = 1000  # Hz
-duty_cicle = 0  # duty_cycle
-motor_pwm = PWM(Pin(0), frecuencia)
-motor_pwm.duty_u16(duty_cicle)
+# Motor PWM output
+pwm_frequency_hz = 1000
+pwm_duty_cycle = 0
+motor_pwm = PWM(Pin(0), pwm_frequency_hz)
+motor_pwm.duty_u16(pwm_duty_cycle)
+
+# H-bridge motor direction pins
 pin_in1 = Pin(2, Pin.OUT)
 pin_in2 = Pin(4, Pin.OUT)
-# Dirección de giro del motor
 pin_in1.value(1)
 pin_in2.value(0)
-# Sensor Efecto Hall
+
+# Hall effect speed sensor (Motor 1)
 pin_sensor1 = Pin(18, Pin.IN)
-# ADC Potenciometro
-potenciometro_adc = ADC(Pin(39))
-potenciometro_adc.atten(ADC.ATTN_11DB)
+
+# Speed-control potentiometer ADC input
+potentiometer_adc = ADC(Pin(39))
+potentiometer_adc.atten(ADC.ATTN_11DB)
 
 # ==========================================
-# 2. VARIABLES GLOBALES Y ESTADOS
+# 2. GLOBAL VARIABLES & STATE
 # ==========================================
-# Contadores de pulsos controlados por interrupciones
-pulsos_motor1 = 0
-# Tiempos de último pulso para filtrado/antirrebote (microsegundos)
-ultimo_pulso1_us = 0
-MIN_INTERVALO_US = 50  # Ignora pulsos a <50us (antirrebote ultrarrápido)
-# Parámetros mecánicos mutables (valores por defecto)
-masa_kg = 20.0
-diametro_m = 0.4
-# Constantes de tiempo y motor
-PULSOS_REV = 1
-INTERVALO_MS = 1000  # Tiempo de muestreo (t) en milisegundos
-TIEMPO_SEG = INTERVALO_MS / 1000.0  # t en segundos
-# Estado anterior (Vo) para el cálculo del delta de energía
-rpm1_anterior = 0.0
-# Banderas del Super-Loop
-flag_calcular = False
-# Pre-búsqueda de funciones de tiempo para máxima velocidad en IRQs
+# Interrupt-driven pulse counter
+motor1_pulses = 0
+
+# Last pulse timestamp for ultra-fast debounce filtering (microseconds)
+last_pulse1_us = 0
+MIN_PULSE_INTERVAL_US = 50  # Ignore pulses faster than 50 us
+
+# Mutable mechanical bench parameters (defaults)
+flywheel_mass_kg = 20.0
+flywheel_diameter_m = 0.4
+
+# Timing and sensor constants
+PULSES_PER_REV = 1
+SAMPLE_INTERVAL_MS = 1000
+SAMPLE_INTERVAL_S = SAMPLE_INTERVAL_MS / 1000.0
+
+# Previous speed (v0) for rotational kinetic energy delta
+prev_rpm1 = 0.0
+
+# Super-loop calculation flag
+calculate_flag = False
+
+# Pre-bound time functions for minimal IRQ latency
 ticks_us = time.ticks_us
 ticks_diff = time.ticks_diff
-# Estado de tiempo del último cálculo (microsegundos)
-ultimo_calculo_us = ticks_us()
+
+# Timestamp of the previous calculation cycle (microseconds)
+last_calc_us = ticks_us()
 
 
 # ==========================================
-# 3. INTERRUPCIONES (IRQs) Y TIMERS
+# 3. INTERRUPTS (IRQs) & TIMERS
 # ==========================================
-def contar_pulso1(pin):
-    global pulsos_motor1, ultimo_pulso1_us
-    ahora = ticks_us()
-    if ticks_diff(ahora, ultimo_pulso1_us) > MIN_INTERVALO_US:
-        pulsos_motor1 += 1
-        ultimo_pulso1_us = ahora
+def count_pulse1(pin):
+    global motor1_pulses, last_pulse1_us
+    now = ticks_us()
+    if ticks_diff(now, last_pulse1_us) > MIN_PULSE_INTERVAL_US:
+        motor1_pulses += 1
+        last_pulse1_us = now
 
 
-# Configuramos la detección en el flanco de bajada (cuando pasa el imán o ranura)
-pin_sensor1.irq(trigger=Pin.IRQ_FALLING, handler=contar_pulso1)
+# Trigger on falling edge (when magnet/slot passes the Hall sensor)
+pin_sensor1.irq(trigger=Pin.IRQ_FALLING, handler=count_pulse1)
 
 
-def marcar_para_calculo(timer):
-    """Callback del Timer: Solo levanta la bandera, no bloquea nada."""
-    global flag_calcular
-    flag_calcular = True
+def flag_for_calculation(timer):
+    """Hardware timer callback: only sets a flag, never blocks or allocates."""
+    global calculate_flag
+    calculate_flag = True
 
 
 # ==========================================
-# 4. LÓGICA MATEMÁTICA
+# 4. PHYSICS & POWER CALCULATION
 # ==========================================
-def calcular_potencia(v_final, v_inicial, dt_seg):
+def calculate_power(final_rpm, initial_rpm, dt_s):
     """
-    Aplica la fórmula de potencia inercial rotacional:
-    P = (1/2 * J * (w_f^2 - w_0^2)) / dt
-    donde J = 1/8 * m * D^2, w = (2 * pi * RPM) / 60
-    Resulta en: P = [ m * D^2 * pi^2 * (Vf^2 - Vo^2) ] / [ 14400 * dt ]
-    Devuelve un valor negativo si v_final < v_inicial (frenado/pérdida).
+    Compute rotational inertial power:
+      P = (1/2 * J * (w_f^2 - w_0^2)) / dt
+    where J = 1/8 * m * D^2 and w = (2 * pi * RPM) / 60.
+    Simplified form:
+      P = [ m * D^2 * pi^2 * (Vf^2 - Vo^2) ] / [ 14400 * dt ]
+    Returns a negative value when decelerating (final_rpm < initial_rpm).
     """
-    if dt_seg <= 0:
+    if dt_s <= 0:
         return 0.0
-    numerador = (
-        masa_kg * (diametro_m**2) * (math.pi**2) * ((v_final**2) - (v_inicial**2))
+    numerator = (
+        flywheel_mass_kg
+        * (flywheel_diameter_m**2)
+        * (math.pi**2)
+        * ((final_rpm**2) - (initial_rpm**2))
     )
-    denominador = 14400.0 * dt_seg
-    return numerador / denominador
+    denominator = 14400.0 * dt_s
+    return numerator / denominator
 
 
 # ==========================================
-# 5. BUCLE PRINCIPAL (SUPER-LOOP)
+# 5. MAIN SUPER-LOOP
 # ==========================================
-# Configuramos el poller para leer el puerto USB de forma asíncrona
+# Configure non-blocking USB stdin poller for incoming PC commands
 poller = select.poll()
 poller.register(sys.stdin, select.POLLIN)
 
-# Arrancamos el temporizador por hardware (1 segundo)
-timer_calculo = Timer(0)
-timer_calculo.init(
-    period=INTERVALO_MS, mode=Timer.PERIODIC, callback=marcar_para_calculo
+# Start periodic hardware timer (1 second)
+calc_timer = Timer(0)
+calc_timer.init(
+    period=SAMPLE_INTERVAL_MS,
+    mode=Timer.PERIODIC,
+    callback=flag_for_calculation,
 )
 
 try:
     while True:
-        # --- A. ESCUCHAR COMANDOS DESDE LA PC ---
-        eventos = poller.poll(0)
-        if eventos:
-            # Leemos la línea que entró por el cable USB
-            linea = sys.stdin.readline().strip()
+        # --- A. LISTEN FOR COMMANDS FROM PC ---
+        events = poller.poll(0)
+        if events:
+            line = sys.stdin.readline().strip()
             try:
-                comando = json.loads(linea)
-                if comando.get("cmd") == "set_params":
-                    # Actualizamos masa, diámetro y pulsos por revolución
-                    masa_kg = float(comando.get("masa", masa_kg))
-                    diametro_m = float(comando.get("diametro", diametro_m))
-                    # PULSOS_REV = max(1, int(comando.get("pulsos_rev", PULSOS_REV)))
+                command = json.loads(line)
+                if command.get("cmd") == "set_params":
+                    flywheel_mass_kg = float(
+                        command.get("mass", flywheel_mass_kg)
+                    )
+                    flywheel_diameter_m = float(
+                        command.get("diameter", flywheel_diameter_m)
+                    )
+                    # PULSES_PER_REV = max(1, int(command.get("pulses_per_rev", PULSES_PER_REV)))
             except ValueError:
-                # Si llega basura en el serial o caracteres raros, lo ignoramos
+                # Ignore malformed or noisy serial input
                 pass
 
-        duty_cicle = potenciometro_adc.read_u16()  # rango de 0-65535
-        motor_pwm.duty_u16(duty_cicle)
+        pwm_duty_cycle = potentiometer_adc.read_u16()  # 0-65535 range
+        motor_pwm.duty_u16(pwm_duty_cycle)
 
-        # --- B. EJECUTAR CÁLCULOS ---
-        if flag_calcular:
-            ahora_calculo_us = ticks_us()
-            dt_seg = ticks_diff(ahora_calculo_us, ultimo_calculo_us) / 1000000.0
-            ultimo_calculo_us = ahora_calculo_us
+        # --- B. COMPUTE TELEMETRY & SEND JSON ---
+        if calculate_flag:
+            now_calc_us = ticks_us()
+            dt_s = ticks_diff(now_calc_us, last_calc_us) / 1000000.0
+            last_calc_us = now_calc_us
 
-            # Evitar división por cero si dt es anormalmente pequeño
-            if dt_seg < 0.001:
-                dt_seg = TIEMPO_SEG
+            # Guard against division by zero on abnormally small dt
+            if dt_s < 0.001:
+                dt_s = SAMPLE_INTERVAL_S
 
-            # 1. Congelar IRQs momentáneamente para leer contadores sin corrupción
-            estado_irq = machine.disable_irq()
-            p1 = pulsos_motor1
-            pulsos_motor1 = 0
-            machine.enable_irq(estado_irq)
+            # 1. Atomically snapshot and reset pulse counter with IRQs disabled
+            irq_state = machine.disable_irq()
+            pulses = motor1_pulses
+            motor1_pulses = 0
+            machine.enable_irq(irq_state)
 
-            # 2. Calcular Velocidad Final (Vf) en RPM: (pulsos / pulsos_rev) * (60 / dt_seg)
-            rpm1_actual = (p1 / PULSOS_REV) * (60.0 / dt_seg)
+            # 2. Compute current speed in RPM: (pulses / pulses_per_rev) * (60 / dt_s)
+            current_rpm1 = (pulses / PULSES_PER_REV) * (60.0 / dt_s)
 
-            # 3. Calcular Potencia inercial (W)
-            potencia1 = calcular_potencia(rpm1_actual, rpm1_anterior, dt_seg)
+            # 3. Compute inertial power in Watts
+            power1 = calculate_power(current_rpm1, prev_rpm1, dt_s)
 
-            # 4. Actualizar estado (Vf se convierte en el Vo del próximo ciclo)
-            rpm1_anterior = rpm1_actual
+            # 4. Update previous speed for next delta cycle
+            prev_rpm1 = current_rpm1
 
-            # 5. Construir y enviar la trama JSON de telemetría a la PC
-            datos = {
-                "rpm1": rpm1_actual,
-                "pot1": potencia1,
-                "pulsos1": p1,
-                "dt_ms": round(dt_seg * 1000.0, 1),
-                "adc_pot": duty_cicle,
+            # 5. Build and transmit telemetry JSON line to PC
+            telemetry = {
+                "rpm1": current_rpm1,
+                "power1": power1,
+                "pulses1": pulses,
+                "dt_ms": round(dt_s * 1000.0, 1),
+                "adc_pot": pwm_duty_cycle,
                 "pwm_duty": motor_pwm.duty_u16(),
                 "mem_free": gc.mem_free(),
                 "uptime_ms": time.ticks_ms(),
             }
-            print(json.dumps(datos))
+            print(json.dumps(telemetry))
 
-            # 6. Bajar la bandera
-            flag_calcular = False
+            # 6. Clear calculation flag
+            calculate_flag = False
 
-        # Pequeño respiro para el CPU del ESP32
+        # Brief yield for ESP32 CPU
         time.sleep_ms(5)
 
 except KeyboardInterrupt:
-    # Capturamos el Ctrl+C en caso de que necesites frenar el script para depurar
-    timer_calculo.deinit()
+    # Cleanly deinitialize timer when stopped via Ctrl+C during debugging
+    calc_timer.deinit()

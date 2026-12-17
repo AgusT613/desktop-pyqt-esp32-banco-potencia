@@ -1,12 +1,12 @@
 import pyqtgraph as pg
 
 
-TEMA_CLARO = "light"
-TEMA_OSCURO = "dark"
-TEMA_POR_DEFECTO = TEMA_CLARO
+LIGHT_THEME = "light"
+DARK_THEME = "dark"
+DEFAULT_THEME = LIGHT_THEME
 
-PALETAS = {
-    TEMA_CLARO: {
+PALETTES = {
+    LIGHT_THEME: {
         "bg_window": "#f4f6f8",
         "bg_surface": "#ffffff",
         "bg_input": "#ffffff",
@@ -30,7 +30,7 @@ PALETAS = {
         "danger": "#c0392b",
         "info": "#1f6fa8",
         "rpm": "#1f6fa8",
-        "pot": "#c0392b",
+        "power": "#c0392b",
         "plot_bg": "#ffffff",
         "plot_fg": "#1f2933",
         "plot_axis": "#7b8794",
@@ -46,7 +46,7 @@ PALETAS = {
         "export_on_hover": "#e67e22",
         "export_on_border": "#ba4a00",
     },
-    TEMA_OSCURO: {
+    DARK_THEME: {
         "bg_window": "#1e1e1e",
         "bg_surface": "#252525",
         "bg_input": "#2d2d2d",
@@ -70,7 +70,7 @@ PALETAS = {
         "danger": "#e74c3c",
         "info": "#3498db",
         "rpm": "#3498db",
-        "pot": "#e74c3c",
+        "power": "#e74c3c",
         "plot_bg": "#1e1e1e",
         "plot_fg": "#d4d4d4",
         "plot_axis": "#888888",
@@ -89,22 +89,22 @@ PALETAS = {
 }
 
 
-def normalizar_tema(tema: str) -> str:
-    """Normaliza el nombre del tema y valida contra los temas soportados."""
-    clave = (tema or "").strip().lower()
-    if clave not in PALETAS:
-        raise ValueError(f"Tema no soportado: '{tema}'. Use 'light' o 'dark'.")
-    return clave
+def normalize_theme(theme: str) -> str:
+    """Normalize and validate a theme name against supported palettes."""
+    key = (theme or "").strip().lower()
+    if key not in PALETTES:
+        raise ValueError(f"Unsupported theme: '{theme}'. Use 'light' or 'dark'.")
+    return key
 
 
-def obtener_paleta(tema: str = TEMA_POR_DEFECTO) -> dict[str, str]:
-    """Devuelve el diccionario de colores del tema solicitado."""
-    return PALETAS[normalizar_tema(tema)]
+def get_palette(theme: str = DEFAULT_THEME) -> dict[str, str]:
+    """Return the color palette dictionary for the requested theme."""
+    return PALETTES[normalize_theme(theme)]
 
 
-def obtener_stylesheet_app(tema: str = TEMA_POR_DEFECTO) -> str:
-    """Construye el QSS unificado de toda la aplicación para el tema activo."""
-    p = obtener_paleta(tema)
+def get_app_stylesheet(theme: str = DEFAULT_THEME) -> str:
+    """Build the unified Qt stylesheet for the entire desktop application."""
+    p = get_palette(theme)
     return f"""
         QMainWindow, QDialog, QMessageBox {{
             background-color: {p['bg_window']};
@@ -113,10 +113,10 @@ def obtener_stylesheet_app(tema: str = TEMA_POR_DEFECTO) -> str:
         QWidget {{
             color: {p['text']};
         }}
-        QWidget#tab_pagina {{
+        QWidget#tab_page {{
             background-color: {p['bg_window']};
         }}
-        QWidget#contenedor_tema {{
+        QWidget#theme_container {{
             background-color: transparent;
         }}
         QTabWidget::pane {{
@@ -157,7 +157,7 @@ def obtener_stylesheet_app(tema: str = TEMA_POR_DEFECTO) -> str:
             color: {p['text']};
             background-color: transparent;
         }}
-        QFrame#marco_stats {{
+        QFrame#stats_frame {{
             background-color: {p['bg_surface']};
             border: 1px solid {p['border']};
             border-radius: 6px;
@@ -208,82 +208,82 @@ def obtener_stylesheet_app(tema: str = TEMA_POR_DEFECTO) -> str:
             color: {p['text_disabled']};
             border-color: {p['border_disabled']};
         }}
-        QPushButton#btn_primario {{
+        QPushButton#btn_primary {{
             background-color: {p['accent']};
             color: #ffffff;
             border: none;
         }}
-        QPushButton#btn_primario:hover {{
+        QPushButton#btn_primary:hover {{
             background-color: {p['accent_hover']};
         }}
-        QPushButton#btn_iniciar {{
+        QPushButton#btn_start {{
             background-color: {p['start_bg']};
             color: #ffffff;
             border: none;
         }}
-        QPushButton#btn_iniciar:hover {{
+        QPushButton#btn_start:hover {{
             background-color: {p['start_hover']};
         }}
-        QPushButton#btn_iniciar:disabled {{
+        QPushButton#btn_start:disabled {{
             background-color: {p['start_disabled_bg']};
             color: {p['start_disabled_fg']};
         }}
-        QPushButton#btn_detener {{
+        QPushButton#btn_stop {{
             background-color: {p['stop_bg']};
             color: #ffffff;
             border: none;
         }}
-        QPushButton#btn_detener:hover {{
+        QPushButton#btn_stop:hover {{
             background-color: {p['stop_hover']};
         }}
-        QPushButton#btn_detener:disabled {{
+        QPushButton#btn_stop:disabled {{
             background-color: {p['stop_disabled_bg']};
             color: {p['stop_disabled_fg']};
         }}
-        QPushButton#btn_exportar:checked {{
+        QPushButton#btn_export:checked {{
             background-color: {p['export_on_bg']};
             color: #ffffff;
             border: 1px solid {p['export_on_border']};
         }}
-        QPushButton#btn_exportar:checked:hover {{
+        QPushButton#btn_export:checked:hover {{
             background-color: {p['export_on_hover']};
         }}
-        QPushButton#btn_tema {{
+        QPushButton#btn_theme {{
             padding: 4px 12px;
         }}
     """
 
 
-def aplicar_tema_pyqtgraph(
-    widget_graficos: pg.GraphicsLayoutWidget,
+def apply_pyqtgraph_theme(
+    graphics_widget: pg.GraphicsLayoutWidget,
     plots: dict,
-    curvas: dict,
-    config_plots: list[tuple[str, str, str, str, str]],
-    tema: str = TEMA_POR_DEFECTO,
+    curves: dict,
+    plot_configs: list[tuple[str, str, str, str, str]],
+    theme: str = DEFAULT_THEME,
 ):
-    """Actualiza en vivo fondo, ejes, etiquetas y colores de curvas de PyQtGraph.
+    """Update background, axes, labels, and curve colors of live PyQtGraph widgets.
 
-    config_plots: lista de tuplas (clave, titulo, clave_color_paleta, label_y, label_x)
+    plot_configs: list of tuples (key, title, palette_color_key, y_label, x_label).
     """
-    p = obtener_paleta(tema)
+    p = get_palette(theme)
     pg.setConfigOption("background", p["plot_bg"])
     pg.setConfigOption("foreground", p["plot_fg"])
-    widget_graficos.setBackground(p["plot_bg"])
+    graphics_widget.setBackground(p["plot_bg"])
 
-    pen_eje = pg.mkPen(color=p["plot_axis"])
-    pen_texto = pg.mkPen(color=p["plot_fg"])
+    axis_pen = pg.mkPen(color=p["plot_axis"])
+    text_pen = pg.mkPen(color=p["plot_fg"])
 
-    for clave, titulo, color_key, label_y, label_x in config_plots:
-        plot = plots.get(clave)
+    for key, title, color_key, y_label, x_label in plot_configs:
+        plot = plots.get(key)
         if plot is not None:
-            plot.setTitle(titulo, color=p["plot_fg"])
-            plot.setLabel("left", label_y, color=p["plot_fg"])
-            plot.setLabel("bottom", label_x, color=p["plot_fg"])
-            for lado in ("left", "bottom"):
-                eje = plot.getAxis(lado)
-                eje.setPen(pen_eje)
-                eje.setTextPen(pen_texto)
+            plot.setTitle(title, color=p["plot_fg"])
+            plot.setLabel("left", y_label, color=p["plot_fg"])
+            plot.setLabel("bottom", x_label, color=p["plot_fg"])
+            for side in ("left", "bottom"):
+                axis = plot.getAxis(side)
+                axis.setPen(axis_pen)
+                axis.setTextPen(text_pen)
 
-        curva = curvas.get(clave)
-        if curva is not None:
-            curva.setPen(pg.mkPen(color=p[color_key], width=2))
+        curve = curves.get(key)
+        if curve is not None:
+            curve.setPen(pg.mkPen(color=p[color_key], width=2))
