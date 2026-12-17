@@ -11,19 +11,47 @@ from PyQt6.QtWidgets import (
 )
 import pyqtgraph as pg
 from desktop.exportador_datos import ExportadorDatos
+from desktop.tema import (
+    TEMA_POR_DEFECTO,
+    aplicar_tema_pyqtgraph,
+    obtener_paleta,
+)
 
 
 class VistaGraficoEstatico(QWidget):
     """Pestaña para cargar un archivo CSV exportado y visualizar el gráfico completo."""
 
-    def __init__(self, proveedor_carpeta=None, parent=None):
+    def __init__(
+        self,
+        proveedor_carpeta=None,
+        tema: str = TEMA_POR_DEFECTO,
+        parent=None,
+    ):
         super().__init__(parent)
         self._proveedor_carpeta = proveedor_carpeta
+        self._tema = tema
         self._datos_actuales: dict | None = None
         self.plots = {}
         self.curvas = {}
+        self._config_plots = [
+            (
+                "rpm1",
+                "Motor 1 - RPM (Sesión Completa)",
+                "rpm",
+                "RPM Sensor 1",
+                "Tiempo (s)",
+            ),
+            (
+                "pot1",
+                "Motor 1 - Potencia (Sesión Completa)",
+                "pot",
+                "Potencia Sensor 1 (W)",
+                "Tiempo (s)",
+            ),
+        ]
 
         self._configurar_ui()
+        self.aplicar_tema(self._tema)
 
     def _configurar_ui(self):
         layout = QVBoxLayout(self)
@@ -42,7 +70,6 @@ class VistaGraficoEstatico(QWidget):
         self.btn_restablecer_vista.clicked.connect(self.restablecer_vista)
 
         self.label_archivo = QLabel("Archivo: Ninguno cargado")
-        self.label_archivo.setStyleSheet("color: #aaaaaa; font-weight: bold;")
 
         barra_acciones.addWidget(self.btn_cargar_csv)
         barra_acciones.addWidget(self.btn_restablecer_vista)
@@ -59,9 +86,7 @@ class VistaGraficoEstatico(QWidget):
         self.label_duracion = QLabel("Duración: -- s")
         self.label_muestras = QLabel("Muestras: 0")
         self.label_rpm_max = QLabel("RPM Máx: --")
-        self.label_rpm_max.setStyleSheet("color: #3498db; font-weight: bold;")
         self.label_pot_max = QLabel("Potencia Máx: -- W")
-        self.label_pot_max.setStyleSheet("color: #e74c3c; font-weight: bold;")
         self.label_pot_prom = QLabel("Potencia Prom: -- W")
         self.label_params = QLabel("Banco: --")
 
@@ -78,73 +103,39 @@ class VistaGraficoEstatico(QWidget):
         layout.addWidget(marco_stats)
 
         # Lienzo PyQtGraph para el gráfico estático completo (inicio a fin)
-        pg.setConfigOption("background", "#1e1e1e")
-        pg.setConfigOption("foreground", "#d4d4d4")
+        p = obtener_paleta(self._tema)
+        pg.setConfigOption("background", p["plot_bg"])
+        pg.setConfigOption("foreground", p["plot_fg"])
 
         self.vista_graficos = pg.GraphicsLayoutWidget()
         layout.addWidget(self.vista_graficos, stretch=1)
 
-        config_graficos = [
-            ("rpm1", "Motor 1 - RPM (Sesión Completa)", "#3498db", 0, 0, "RPM Sensor 1"),
-            (
-                "pot1",
-                "Motor 1 - Potencia (Sesión Completa)",
-                "#e74c3c",
-                1,
-                0,
-                "Potencia Sensor 1 (W)",
-            ),
-        ]
-
-        for clave, titulo, color, fila, col, label_y in config_graficos:
-            plot = self.vista_graficos.addPlot(row=fila, col=col, title=titulo)
+        for fila, (clave, titulo, color_key, label_y, label_x) in enumerate(
+            self._config_plots
+        ):
+            plot = self.vista_graficos.addPlot(row=fila, col=0, title=titulo)
             plot.setLabel("left", label_y)
-            plot.setLabel("bottom", "Tiempo (s)")
+            plot.setLabel("bottom", label_x)
             plot.showGrid(x=True, y=True, alpha=0.3)
             plot.setMouseEnabled(x=True, y=True)
-            pen = pg.mkPen(color=color, width=2)
+            pen = pg.mkPen(color=p[color_key], width=2)
             self.plots[clave] = plot
             self.curvas[clave] = plot.plot([], [], pen=pen)
 
         # Vincular el eje X para hacer zoom/paneo sincronizado en ambos gráficos
         self.plots["pot1"].setXLink(self.plots["rpm1"])
 
-        self._aplicar_estilos()
-
-    def _aplicar_estilos(self):
-        self.setStyleSheet("""
-            QLabel {
-                color: #d4d4d4;
-            }
-            QFrame#marco_stats {
-                background-color: #252525;
-                border: 1px solid #444444;
-                border-radius: 6px;
-            }
-            QPushButton {
-                background-color: #3a3a3a;
-                color: #ffffff;
-                border: 1px solid #555555;
-                border-radius: 4px;
-                padding: 6px 12px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #4a4a4a;
-            }
-            QPushButton:disabled {
-                background-color: #252525;
-                color: #777777;
-                border-color: #3a3a3a;
-            }
-            QPushButton#btn_primario {
-                background-color: #2980b9;
-                border: none;
-            }
-            QPushButton#btn_primario:hover {
-                background-color: #3498db;
-            }
-        """)
+    def aplicar_tema(self, tema: str):
+        """Actualiza los colores de etiquetas y gráficos estáticos al cambiar de tema."""
+        self._tema = tema
+        p = obtener_paleta(tema)
+        color_archivo = p["success"] if self._datos_actuales else p["text_muted"]
+        self.label_archivo.setStyleSheet(f"color: {color_archivo}; font-weight: bold;")
+        self.label_rpm_max.setStyleSheet(f"color: {p['rpm']}; font-weight: bold;")
+        self.label_pot_max.setStyleSheet(f"color: {p['pot']}; font-weight: bold;")
+        aplicar_tema_pyqtgraph(
+            self.vista_graficos, self.plots, self.curvas, self._config_plots, tema
+        )
 
     def seleccionar_y_cargar_csv(self):
         """Abre un selector de archivos CSV partiendo de la carpeta de exportación."""
@@ -186,7 +177,8 @@ class VistaGraficoEstatico(QWidget):
         ruta_path = Path(datos["ruta"])
         self.label_archivo.setText(f"Archivo: {ruta_path.name}")
         self.label_archivo.setToolTip(str(ruta_path))
-        self.label_archivo.setStyleSheet("color: #2ecc71; font-weight: bold;")
+        p = obtener_paleta(self._tema)
+        self.label_archivo.setStyleSheet(f"color: {p['success']}; font-weight: bold;")
 
         duracion = tiempos[-1] - tiempos[0] if len(tiempos) > 1 else tiempos[-1]
         rpm_max = max(rpms)

@@ -1,12 +1,14 @@
 from datetime import datetime
 from pathlib import Path
 import time
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QMainWindow,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
     QTabWidget,
+    QPushButton,
     QFileDialog,
     QMessageBox,
 )
@@ -14,21 +16,30 @@ from desktop.exportador_datos import ExportadorDatos
 from desktop.form_parametros import FormParametrosBancoPotencia
 from desktop.panel_conexion import PanelConexionSerial
 from desktop.panel_estado_hardware import PanelEstadoHardware
+from desktop.tema import (
+    TEMA_CLARO,
+    TEMA_OSCURO,
+    TEMA_POR_DEFECTO,
+    normalizar_tema,
+    obtener_stylesheet_app,
+)
 from desktop.vista_graficos import VistaGraficosBanco
 from desktop.vista_grafico_estatico import VistaGraficoEstatico
 from desktop import monitor_serial
 
 
 class DashboardApp(QMainWindow):
-    def __init__(self):
+    def __init__(self, tema: str = TEMA_POR_DEFECTO):
         super().__init__()
         self.setWindowTitle("Dashboard - Banco de Potencia")
+        self._tema = normalizar_tema(tema)
         self._exportacion_habilitada = False
         self._lectura_activa = False
         self._inicio_sesion_monotonic: float | None = None
         self.exportador = ExportadorDatos()
 
         self._configurar_ui()
+        self.aplicar_tema(self._tema)
         self._iniciar_servicios()
 
     def _configurar_ui(self):
@@ -37,13 +48,14 @@ class DashboardApp(QMainWindow):
 
         # --- Pestaña 1: Monitoreo en Tiempo Real ---
         tab_tiempo_real = QWidget()
+        tab_tiempo_real.setObjectName("tab_pagina")
         layout_principal = QVBoxLayout(tab_tiempo_real)
 
         # Fila superior de configuración (conexión serial + parámetros del banco)
         layout_superior = QHBoxLayout()
 
         self.panel_conexion = PanelConexionSerial(
-            "Conexión y Control Serial", parent=self
+            "Conexión y Control Serial", tema=self._tema, parent=self
         )
         self.panel_conexion.iniciar_lectura_solicitada.connect(self.iniciar_lectura)
         self.panel_conexion.detener_lectura_solicitada.connect(self.detener_lectura)
@@ -58,54 +70,67 @@ class DashboardApp(QMainWindow):
 
         # Formulario modularizado para la configuración inicial del banco
         self.form_parametros = FormParametrosBancoPotencia(
-            "Parámetros del Banco de Potencia", parent=self
+            "Parámetros del Banco de Potencia", tema=self._tema, parent=self
         )
         layout_superior.addWidget(self.form_parametros)
 
         # Panel de diagnóstico y estado de salud del hardware
-        self.panel_estado = PanelEstadoHardware("Estado del Hardware", parent=self)
+        self.panel_estado = PanelEstadoHardware(
+            "Estado del Hardware", tema=self._tema, parent=self
+        )
         layout_superior.addWidget(self.panel_estado)
 
         layout_principal.addLayout(layout_superior)
 
         # Vista de gráficos modularizada
-        self.vista_graficos = VistaGraficosBanco(parent=self)
+        self.vista_graficos = VistaGraficosBanco(tema=self._tema, parent=self)
         layout_principal.addWidget(self.vista_graficos)
 
         self.tabs.addTab(tab_tiempo_real, "Tiempo Real")
 
         # --- Pestaña 2: Gráfico Estático desde CSV ---
         self.vista_estatica = VistaGraficoEstatico(
-            proveedor_carpeta=self.exportador.obtener_carpeta, parent=self
+            proveedor_carpeta=self.exportador.obtener_carpeta,
+            tema=self._tema,
+            parent=self,
         )
+        self.vista_estatica.setObjectName("tab_pagina")
         self.tabs.addTab(self.vista_estatica, "Gráfico Estático")
 
-        # Estilo general de la ventana principal y pestañas
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #1e1e1e;
-            }
-            QTabWidget::pane {
-                border: 1px solid #444444;
-                background-color: #1e1e1e;
-            }
-            QTabBar::tab {
-                background-color: #2d2d2d;
-                color: #cccccc;
-                padding: 8px 18px;
-                margin-right: 2px;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-                font-weight: bold;
-            }
-            QTabBar::tab:selected {
-                background-color: #2980b9;
-                color: #ffffff;
-            }
-            QTabBar::tab:hover:!selected {
-                background-color: #3a3a3a;
-            }
-        """)
+        # Botón de cambio de tema en la esquina superior derecha de las pestañas
+        contenedor_tema = QWidget()
+        contenedor_tema.setObjectName("contenedor_tema")
+        layout_tema = QHBoxLayout(contenedor_tema)
+        layout_tema.setContentsMargins(0, 2, 6, 2)
+        self.btn_tema = QPushButton()
+        self.btn_tema.setObjectName("btn_tema")
+        self.btn_tema.clicked.connect(self.alternar_tema)
+        layout_tema.addWidget(self.btn_tema)
+        self.tabs.setCornerWidget(contenedor_tema, Qt.Corner.TopRightCorner)
+
+    def aplicar_tema(self, tema: str):
+        """Aplica el tema ('light' o 'dark') a toda la aplicación y sus gráficos."""
+        self._tema = normalizar_tema(tema)
+        self.setStyleSheet(obtener_stylesheet_app(self._tema))
+        self.panel_conexion.aplicar_tema(self._tema)
+        self.form_parametros.aplicar_tema(self._tema)
+        self.panel_estado.aplicar_tema(self._tema)
+        self.vista_graficos.aplicar_tema(self._tema)
+        self.vista_estatica.aplicar_tema(self._tema)
+
+        if self._tema == TEMA_CLARO:
+            self.btn_tema.setText("Tema: Claro (Cambiar a Oscuro)")
+        else:
+            self.btn_tema.setText("Tema: Oscuro (Cambiar a Claro)")
+
+    def alternar_tema(self):
+        """Alterna entre tema claro ('light') y tema oscuro ('dark')."""
+        siguiente = TEMA_OSCURO if self._tema == TEMA_CLARO else TEMA_CLARO
+        self.aplicar_tema(siguiente)
+
+    def obtener_tema(self) -> str:
+        """Devuelve el tema activo ('light' o 'dark')."""
+        return self._tema
 
     def _iniciar_servicios(self):
         """Inicializa el monitor serial y sus conexiones de señales."""

@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import pyqtSignal
 from desktop.monitor_serial import MonitorSerial
+from desktop.tema import TEMA_POR_DEFECTO, obtener_paleta
 
 
 BAUDRATES_ESTANDAR = [
@@ -28,11 +29,21 @@ class PanelConexionSerial(QGroupBox):
     exportacion_cambiada = pyqtSignal(bool)
     carpeta_exportacion_solicitada = pyqtSignal()
 
-    def __init__(self, title: str = "Conexión y Control Serial", parent=None):
+    def __init__(
+        self,
+        title: str = "Conexión y Control Serial",
+        tema: str = TEMA_POR_DEFECTO,
+        parent=None,
+    ):
         super().__init__(title, parent)
         self._conectado = False
+        self._tema = tema
+        self._carpeta_actual = ""
+        self._estado_mensaje = "Desconectado"
+        self._estado_export = (False, 0, False)
         self._configurar_ui()
         self.refrescar_puertos()
+        self.aplicar_tema(self._tema)
 
     def _configurar_ui(self):
         self.combo_puerto = QComboBox()
@@ -66,16 +77,10 @@ class PanelConexionSerial(QGroupBox):
         self.btn_carpeta.clicked.connect(self.carpeta_exportacion_solicitada.emit)
 
         self.label_carpeta = QLabel("Sin carpeta seleccionada")
-        self.label_carpeta.setStyleSheet("color: #aaaaaa; font-weight: normal;")
-
         self.label_estado = QLabel("Estado: Desconectado")
-        self.label_estado.setStyleSheet("color: #aaaaaa; font-weight: normal;")
-
         self.label_exportacion = QLabel("Captura: Inactiva")
-        self.label_exportacion.setStyleSheet("color: #aaaaaa; font-weight: normal;")
 
         self._configurar_layout()
-        self._aplicar_estilos()
 
     def _configurar_layout(self):
         layout = QFormLayout()
@@ -105,82 +110,13 @@ class PanelConexionSerial(QGroupBox):
 
         self.setLayout(layout)
 
-    def _aplicar_estilos(self):
-        self.setStyleSheet("""
-            QGroupBox {
-                color: #ffffff;
-                font-weight: bold;
-                border: 1px solid #444444;
-                border-radius: 6px;
-                margin-top: 10px;
-                padding-top: 10px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px;
-            }
-            QLabel {
-                color: #d4d4d4;
-            }
-            QComboBox {
-                background-color: #2d2d2d;
-                color: #ffffff;
-                border: 1px solid #555555;
-                border-radius: 4px;
-                padding: 4px;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #2d2d2d;
-                color: #ffffff;
-                selection-background-color: #2980b9;
-            }
-            QPushButton {
-                background-color: #3a3a3a;
-                color: #ffffff;
-                border: 1px solid #555555;
-                border-radius: 4px;
-                padding: 6px 10px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #4a4a4a;
-            }
-            QPushButton:disabled {
-                background-color: #252525;
-                color: #777777;
-                border-color: #3a3a3a;
-            }
-            QPushButton#btn_iniciar {
-                background-color: #27ae60;
-                border: none;
-            }
-            QPushButton#btn_iniciar:hover {
-                background-color: #2ecc71;
-            }
-            QPushButton#btn_iniciar:disabled {
-                background-color: #1e462f;
-                color: #7f8c8d;
-            }
-            QPushButton#btn_detener {
-                background-color: #c0392b;
-                border: none;
-            }
-            QPushButton#btn_detener:hover {
-                background-color: #e74c3c;
-            }
-            QPushButton#btn_detener:disabled {
-                background-color: #4a2320;
-                color: #7f8c8d;
-            }
-            QPushButton#btn_exportar:checked {
-                background-color: #d35400;
-                border: 1px solid #e67e22;
-            }
-            QPushButton#btn_exportar:checked:hover {
-                background-color: #e67e22;
-            }
-        """)
+    def aplicar_tema(self, tema: str):
+        """Reaplica los colores semánticos del panel al cambiar de tema."""
+        self._tema = tema
+        self.actualizar_carpeta_exportacion(self._carpeta_actual)
+        self.actualizar_estado(self._conectado, self._estado_mensaje)
+        habilitada, muestras, grabando = self._estado_export
+        self.actualizar_estado_exportacion(habilitada, muestras, grabando)
 
     def refrescar_puertos(self):
         """Recarga los puertos seriales disponibles preservando la selección actual si existe."""
@@ -229,15 +165,19 @@ class PanelConexionSerial(QGroupBox):
 
     def actualizar_carpeta_exportacion(self, carpeta: str):
         """Muestra la carpeta de exportación seleccionada con tooltip de ruta completa."""
+        self._carpeta_actual = carpeta
+        p = obtener_paleta(self._tema)
         if carpeta:
             texto = carpeta if len(carpeta) <= 38 else f"...{carpeta[-35:]}"
             self.label_carpeta.setText(texto)
             self.label_carpeta.setToolTip(carpeta)
-            self.label_carpeta.setStyleSheet("color: #d4d4d4; font-weight: normal;")
+            self.label_carpeta.setStyleSheet(f"color: {p['text']}; font-weight: normal;")
         else:
             self.label_carpeta.setText("Sin carpeta seleccionada")
             self.label_carpeta.setToolTip("")
-            self.label_carpeta.setStyleSheet("color: #aaaaaa; font-weight: normal;")
+            self.label_carpeta.setStyleSheet(
+                f"color: {p['text_muted']}; font-weight: normal;"
+            )
 
     def set_configuracion_habilitada(self, habilitada: bool):
         """Habilita o bloquea los selectores de puerto y baudrate."""
@@ -248,24 +188,32 @@ class PanelConexionSerial(QGroupBox):
     def actualizar_estado(self, conectado: bool, mensaje: str):
         """Sincroniza botones, bloqueos y etiqueta visual según el estado de conexión."""
         self._conectado = conectado
+        self._estado_mensaje = mensaje
+        p = obtener_paleta(self._tema)
+
         self.set_configuracion_habilitada(not conectado)
         self.btn_iniciar.setEnabled(not conectado and bool(self.obtener_puerto()))
         self.btn_detener.setEnabled(conectado)
 
         self.label_estado.setText(f"Estado: {mensaje}")
-        color = "#2ecc71" if conectado else "#e67e22"
-        if mensaje == "Desconectado":
-            color = "#aaaaaa"
+        if conectado:
+            color = p["success"]
+        elif mensaje == "Desconectado":
+            color = p["text_muted"]
+        else:
+            color = p["warning"]
         self.label_estado.setStyleSheet(f"color: {color}; font-weight: bold;")
 
     def actualizar_estado_exportacion(
         self, habilitada: bool, muestras: int = 0, grabando: bool = False
     ):
         """Actualiza el indicador visual de captura en tiempo real."""
+        self._estado_export = (habilitada, muestras, grabando)
+        p = obtener_paleta(self._tema)
         if habilitada and grabando:
             self.label_exportacion.setText(f"Grabando ({muestras} muestras)")
             self.label_exportacion.setStyleSheet(
-                "color: #f39c12; font-weight: bold;"
+                f"color: {p['warning']}; font-weight: bold;"
             )
         elif habilitada:
             texto = (
@@ -275,7 +223,7 @@ class PanelConexionSerial(QGroupBox):
             )
             self.label_exportacion.setText(texto)
             self.label_exportacion.setStyleSheet(
-                "color: #3498db; font-weight: bold;"
+                f"color: {p['info']}; font-weight: bold;"
             )
         else:
             texto = (
@@ -285,7 +233,7 @@ class PanelConexionSerial(QGroupBox):
             )
             self.label_exportacion.setText(texto)
             self.label_exportacion.setStyleSheet(
-                "color: #aaaaaa; font-weight: normal;"
+                f"color: {p['text_muted']}; font-weight: normal;"
             )
 
     def _on_exportar_toggled(self, checked: bool):

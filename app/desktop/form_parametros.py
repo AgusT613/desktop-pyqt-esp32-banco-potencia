@@ -7,14 +7,24 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import QDoubleValidator
 from PyQt6.QtCore import QLocale
+from desktop.tema import TEMA_POR_DEFECTO, obtener_paleta
 
 
 class FormParametrosBancoPotencia(QGroupBox):
-    def __init__(self, title: str = "Parámetros del Banco de Potencia", parent=None):
+    def __init__(
+        self,
+        title: str = "Parámetros del Banco de Potencia",
+        tema: str = TEMA_POR_DEFECTO,
+        parent=None,
+    ):
         super().__init__(title, parent)
         self.parametros = {"peso": 20.0, "diametro": 40.0}
+        self._tema = tema
+        self._habilitado = True
+        self._comando_activo: dict | None = None
 
         self._configurar_ui()
+        self.aplicar_tema(self._tema)
 
     def _configurar_ui(self):
         # Widgets principales del formulario (valores iniciales acordes al firmware ESP32)
@@ -30,12 +40,10 @@ class FormParametrosBancoPotencia(QGroupBox):
         self.label_estado_params = QLabel(
             "Se enviarán automáticamente al iniciar la lectura."
         )
-        self.label_estado_params.setStyleSheet("color: #aaaaaa; font-weight: normal;")
 
         # Configuración de validadores y layout
         self._configurar_validadores()
         self._configurar_layout()
-        self._aplicar_estilos()
 
     def _configurar_validadores(self):
         validacion_peso_volante = QDoubleValidator(0.0, 10000.0, 4)
@@ -55,53 +63,10 @@ class FormParametrosBancoPotencia(QGroupBox):
 
         self.setLayout(parametros_layout)
 
-    def _aplicar_estilos(self):
-        self.setStyleSheet("""
-            QGroupBox {
-                color: #ffffff;
-                font-weight: bold;
-                border: 1px solid #444444;
-                border-radius: 6px;
-                margin-top: 10px;
-                padding-top: 10px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px;
-            }
-            QLabel {
-                color: #d4d4d4;
-            }
-            QLineEdit {
-                background-color: #2d2d2d;
-                color: #ffffff;
-                border: 1px solid #555555;
-                border-radius: 4px;
-                padding: 4px;
-            }
-            QLineEdit:disabled {
-                background-color: #222222;
-                color: #888888;
-                border-color: #3a3a3a;
-            }
-            QPushButton {
-                background-color: #3a3a3a;
-                color: #ffffff;
-                border: 1px solid #555555;
-                border-radius: 4px;
-                padding: 6px 12px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #4a4a4a;
-            }
-            QPushButton:disabled {
-                background-color: #252525;
-                color: #777777;
-                border-color: #3a3a3a;
-            }
-        """)
+    def aplicar_tema(self, tema: str):
+        """Reaplica los colores semánticos del formulario al cambiar de tema."""
+        self._tema = tema
+        self.set_habilitado(self._habilitado, self._comando_activo)
 
     def obtener_peso_volante_kg(self) -> float:
         return self.parametros["peso"]
@@ -139,6 +104,10 @@ class FormParametrosBancoPotencia(QGroupBox):
 
     def set_habilitado(self, habilitado: bool, comando_activo: dict | None = None):
         """Bloquea los parámetros durante la lectura activa y los libera al detener."""
+        self._habilitado = habilitado
+        self._comando_activo = comando_activo
+        p = obtener_paleta(self._tema)
+
         self.peso_volante_kg.setEnabled(habilitado)
         self.diametro_volante_cm.setEnabled(habilitado)
         self.btn_limpiar.setEnabled(habilitado)
@@ -149,14 +118,14 @@ class FormParametrosBancoPotencia(QGroupBox):
                 f"Bloqueado durante lectura ({comando_activo['masa']:.2f} kg, {diametro_cm:.2f} cm)"
             )
             self.label_estado_params.setStyleSheet(
-                "color: #3498db; font-weight: bold;"
+                f"color: {p['info']}; font-weight: bold;"
             )
         else:
             self.label_estado_params.setText(
                 "Se enviarán automáticamente al iniciar la lectura."
             )
             self.label_estado_params.setStyleSheet(
-                "color: #aaaaaa; font-weight: normal;"
+                f"color: {p['text_muted']}; font-weight: normal;"
             )
 
     def limpiar_formulario(self):
